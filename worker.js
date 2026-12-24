@@ -59,43 +59,84 @@ const HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Radar Cripto</title>
 <style>
-body{margin:0 auto;max-width:900px;padding:16px;background:#0e1117;color:#e6e8eb;font:15px system-ui,sans-serif}
+body{margin:0 auto;max-width:1200px;padding:16px;background:#0e1117;color:#e6e8eb;font:15px system-ui,sans-serif}
 h1{font-size:18px;margin:0 0 12px}
 .prices{display:flex;gap:10px;flex-wrap:wrap}
 .card{flex:1;min-width:150px;background:#171b23;border-radius:10px;padding:12px}
 .card b{display:block;font-size:24px;margin:4px 0}
 .up{color:#3fcf8e}.down{color:#ff6b6b}
-#chart{height:420px;margin:14px 0}
+#chart{height:75vh;min-height:520px;margin:14px 0}
 button{background:#171b23;color:inherit;border:0;border-radius:20px;padding:8px 14px;margin:0 4px 8px 0;cursor:pointer}
 button.on{background:#f7931a;color:#111}
 .n{display:block;background:#171b23;border-radius:10px;padding:12px;margin-bottom:8px;color:inherit;text-decoration:none}
 small{color:#8b93a1}
 </style></head><body>
 <h1>Radar Cripto</h1>
+<div id="coins"></div>
 <div class="prices">
-<div class="card">BTC/USD (USDT)<b id="BTCUSDT">...</b><span id="cBTCUSDT"></span></div>
-<div class="card">BTC/BRL<b id="BTCBRL">...</b><span id="cBTCBRL"></span></div>
+<div class="card"><span id="lUSDT"></span><b id="pUSDT">...</b><span id="cUSDT"></span></div>
+<div class="card"><span id="lBRL"></span><b id="pBRL">...</b><span id="cBRL"></span></div>
+<div class="card">Dólar comercial (USD/BRL)<b id="usd">...</b><span id="cusd"></span></div>
 </div>
-<div id="chart" class="tradingview-widget-container"><div class="tradingview-widget-container__widget" style="height:100%"></div>
-<script src="https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js" async>
-{"autosize":true,"symbol":"BINANCE:BTCUSDT","interval":"60","theme":"dark","locale":"br","timezone":"America/Sao_Paulo"}
-</script></div>
+<div id="chart"></div>
 <div id="tabs"></div>
 <p><small id="status">Carregando notícias...</small></p>
 <div id="list"></div>
 <script>
 const $ = id => document.getElementById(id);
-function connect(){
-  const ws = new WebSocket('wss://data-stream.binance.vision/stream?streams=btcusdt@ticker/btcbrl@ticker');
-  ws.onmessage = e => {
-    const d = JSON.parse(e.data).data, pct = Number(d.P);
-    $(d.s).textContent = Number(d.c).toLocaleString('pt-BR',{style:'currency',currency:d.s==='BTCBRL'?'BRL':'USD'});
-    $('c'+d.s).textContent = (pct>=0?'+':'') + pct.toFixed(2) + '% em 24h';
-    $('c'+d.s).className = pct>=0?'up':'down';
-  };
-  ws.onclose = () => setTimeout(connect, 3000);
+const COINS = {BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',BNB:'BNB',XRP:'XRP',ADA:'Cardano',DOGE:'Dogecoin'};
+let coin = 'BTC', ws;
+try{ const c = localStorage.getItem('coin'); if (Object.hasOwn(COINS,c)) coin = c; }catch(e){}
+const money = (v,cur) => v.toLocaleString('pt-BR',{style:'currency',currency:cur,maximumFractionDigits:v<10?4:2});
+function change(el,pct){
+  el.textContent = (pct>=0?'+':'') + pct.toFixed(2) + '% em 24h';
+  el.className = pct>=0?'up':'down';
 }
-connect();
+function connect(){
+  const c = coin.toLowerCase();
+  const s = new WebSocket('wss://data-stream.binance.vision/stream?streams='+c+'usdt@ticker/'+c+'brl@ticker');
+  ws = s;
+  s.onmessage = e => {
+    if (s !== ws) return;
+    const d = JSON.parse(e.data).data, q = d.s.endsWith('BRL') ? 'BRL' : 'USDT';
+    $('p'+q).textContent = money(Number(d.c), q==='BRL'?'BRL':'USD');
+    change($('c'+q), Number(d.P));
+  };
+  s.onclose = () => { if (s === ws) setTimeout(() => { if (s === ws) connect(); }, 3000); };
+}
+function chart(){
+  const box = document.createElement('div'), w = document.createElement('div'), sc = document.createElement('script');
+  box.className = 'tradingview-widget-container'; box.style.height = '100%';
+  w.className = 'tradingview-widget-container__widget'; w.style.height = '100%';
+  sc.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
+  sc.async = true;
+  sc.textContent = JSON.stringify({autosize:true,symbol:'BINANCE:'+coin+'USDT',interval:'60',theme:'dark',locale:'br',timezone:'America/Sao_Paulo'});
+  box.append(w,sc); $('chart').replaceChildren(box);
+}
+function select(c){
+  coin = c;
+  try{ localStorage.setItem('coin',c); }catch(e){}
+  $('coins').replaceChildren(...Object.entries(COINS).map(([k,v])=>{
+    const b = document.createElement('button');
+    b.textContent = v; b.className = k===coin?'on':''; b.onclick = ()=>{ if(k!==coin) select(k); };
+    return b;
+  }));
+  for (const q of ['USDT','BRL']) {
+    $('l'+q).textContent = coin + (q==='BRL'?'/BRL':'/USD (USDT)');
+    $('p'+q).textContent = '...'; $('c'+q).textContent = '';
+  }
+  if (ws) ws.close();
+  connect(); chart();
+}
+async function dollar(){
+  try{
+    const d = (await (await fetch('https://economia.awesomeapi.com.br/json/last/USD-BRL')).json()).USDBRL;
+    $('usd').textContent = money(Number(d.bid),'BRL');
+    $('cusd').textContent = (Number(d.pctChange)>=0?'+':'') + Number(d.pctChange).toFixed(2) + '% no dia';
+    $('cusd').className = Number(d.pctChange)>=0?'up':'down';
+  }catch(e){ $('usd').textContent = 'indisponível'; $('cusd').textContent = ''; }
+}
+select(coin); dollar(); setInterval(dollar, 60000);
 
 const TABS = {todas:'Todas',cripto:'Cripto',economia:'Economia',seguranca:'Segurança'};
 let tab = 'todas', items = [];
