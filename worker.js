@@ -193,7 +193,7 @@ small{color:#8b93a1}
 <div id="list"></div>
 <script>
 const $ = id => document.getElementById(id);
-const COINS = {BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',BNB:'BNB',XRP:'XRP',ADA:'Cardano',DOGE:'Dogecoin'};
+const COINS = {BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',BNB:'BNB',XRP:'XRP',ADA:'Cardano',DOGE:'Dogecoin',USD:'Dólar'};
 let coin = 'BTC', ws;
 try{ const c = localStorage.getItem('coin'); if (Object.hasOwn(COINS,c)) coin = c; }catch(e){}
 const money = (v,cur) => v.toLocaleString('pt-BR',{style:'currency',currency:cur,maximumFractionDigits:v<10?4:2});
@@ -219,7 +219,7 @@ function chart(){
   w.className = 'tradingview-widget-container__widget'; w.style.height = '100%';
   sc.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
   sc.async = true;
-  sc.textContent = JSON.stringify({autosize:true,symbol:'BINANCE:'+coin+'USDT',interval:'60',theme:'dark',locale:'br',timezone:'America/Sao_Paulo'});
+  sc.textContent = JSON.stringify({autosize:true,symbol:coin==='USD'?'FX_IDC:USDBRL':'BINANCE:'+coin+'USDT',interval:'60',theme:'dark',locale:'br',timezone:'America/Sao_Paulo'});
   box.append(w,sc); $('chart').replaceChildren(box);
 }
 function select(c){
@@ -234,8 +234,11 @@ function select(c){
     $('l'+q).textContent = coin + (q==='BRL'?'/BRL':'/USD (USDT)');
     $('p'+q).textContent = '...'; $('c'+q).textContent = '';
   }
-  if (ws) ws.close();
-  connect(); chart();
+  for (const q of ['USDT','BRL']) $('p'+q).parentElement.style.display = coin==='USD' ? 'none' : '';
+  const old = ws; ws = null;
+  if (old) old.close();
+  if (coin !== 'USD') connect();
+  chart();
 }
 async function dollar(){
   try{
