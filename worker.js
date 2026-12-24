@@ -65,17 +65,61 @@ const SCHEMA = { type: 'object', required: ['itens'], properties: { itens: { typ
   type: 'object', required: ['id', 'nota', 'motivo'],
   properties: { id: { type: 'integer' }, nota: { type: 'integer' }, motivo: { type: 'string' } } } } } };
 
-async function classify(env, list) {
-  const out = await env.AI.run(MODEL, {
-    messages: [
-      { role: 'system', content: PROMPT },
-      { role: 'user', content: list.map((i, id) => `${id}. [${i.source}] ${i.title.slice(0, 200)}`).join('\n') },
-    ],
-    response_format: { type: 'json_schema', json_schema: SCHEMA },
-    max_tokens: 2500,
-    temperature: 0.1,
+const GEMINI_LITE = 'gemini-3.5-flash-lite';
+const GEMINI_FLASH = 'gemini-3.8-flash';
+
+async function gemini(env, model, system, input, schema) {
+  const r = await fetch('https://generativelanguage.googleapis.com/v1beta/interactions', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY.trim() },
+    body: JSON.stringify({ model, system_instruction: system, input, store: false,
+      response_format: { type: 'text', mime_type: 'application/json', schema } }),
+    signal: AbortSignal.timeout(25000),
   });
-  const data = typeof out.response === 'string' ? JSON.parse(out.response) : out.response;
+  if (!r.ok) throw new Error('Gemini ' + r.status);
+  const d = await r.json();
+  const text = (d.steps || []).filter(x => x.type === 'model_output')
+    .flatMap(x => x.content || []).map(c => c.text || '').join('');
+  return JSON.parse(text);
+}
+
+// Usa o Gemini se houver chave; se faltar ou falhar, usa a IA da Cloudflare
+async function ask(env, model, system, input, schema, maxTokens) {
+  if (env.GEMINI_API_KEY) {
+    try { return await gemini(env, model, system, input, schema); }
+    catch (e) { console.log('Gemini falhou:', e.message); }
+  }
+  const out = await env.AI.run(MODEL, {
+    messages: [{ role: 'system', content: system }, { role: 'user', content: input }],
+    response_format: { type: 'json_schema', json_schema: schema },
+    max_tokens: maxTokens, temperature: 0.1,
+  });
+  return typeof out.response === 'string' ? JSON.parse(out.response) : out.response;
+}
+
+// Teste rápido da chave, no máximo uma chamada a cada 5 min
+async function testGemini(env) {
+  if (!env.GEMINI_API_KEY) return 'Chave GEMINI_API_KEY não encontrada na Cloudflare.';
+  const saved = await env.KV.get('teste');
+  if (saved) return saved;
+  const results = [];
+  for (const model of [GEMINI_LITE, GEMINI_FLASH]) {
+    try {
+      await gemini(env, model, 'Responda em JSON.', 'Devolva ok verdadeiro.',
+        { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } });
+      results.push(model + ': funcionando');
+    } catch (e) {
+      results.push(model + ': falhou (' + e.message + ')');
+    }
+  }
+  const text = results.join('\n');
+  await env.KV.put('teste', text, { expirationTtl: 300 });
+  return text;
+}
+
+async function classify(env, list) {
+  const input = list.map((i, id) => `${id}. [${i.source}] ${i.title.slice(0, 200)}`).join('\n');
+  const data = await ask(env, GEMINI_LITE, PROMPT, input, SCHEMA, 2500);
   return data.itens;
 }
 
@@ -126,12 +170,7 @@ async function analyze(env, data) {
       noticias: top.map(i => ({ titulo: i.title.slice(0, 160), nota: i.score })),
       reacoes_passadas_24h: h.events.filter(e => e.pct !== undefined).slice(-30).map(e => ({ titulo: e.title, variacao_pct: e.pct })),
     };
-    const out = await env.AI.run(MODEL, {
-      messages: [{ role: 'system', content: FORECAST_PROMPT }, { role: 'user', content: JSON.stringify(input) }],
-      response_format: { type: 'json_schema', json_schema: FORECAST_SCHEMA },
-      max_tokens: 1200, temperature: 0.2,
-    });
-    const r = typeof out.response === 'string' ? JSON.parse(out.response) : out.response;
+    const r = await ask(env, GEMINI_FLASH, FORECAST_PROMPT, JSON.stringify(input), FORECAST_SCHEMA, 1200);
     const ok = x => x && x.minimo > 0 && x.maximo >= x.minimo && x.prob_alta >= 0 && x.prob_alta <= 100;
     if (ok(r.h24) && ok(r.d7)) h.forecasts.push({ t: now, price, h24: r.h24, d7: r.d7 });
   }
@@ -324,6 +363,9 @@ export default {
       if (saved) return Response.json(saved);
       ctx.waitUntil(update(env)); // primeira visita, antes do primeiro agendamento
       return Response.json(await news());
+    }
+    if (new URL(req.url).pathname === '/api/teste') {
+      return new Response(await testGemini(env), { headers: { 'content-type': 'text/plain;charset=utf-8' } });
     }
     if (new URL(req.url).pathname === '/api/forecast') {
       return Response.json((await env.KV.get('hist', 'json')) || { events: [], forecasts: [] });
