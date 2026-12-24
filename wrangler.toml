@@ -1,3 +1,13 @@
 name = "radar-cripto"
 main = "worker.js"
 compatibility_date = "2026-12-01"
+
+[ai]
+binding = "AI"
+
+[[kv_namespaces]]
+binding = "KV"
+id = "78378523497e472889b20fba9dea7a35"
+
+[triggers]
+crons = ["*/30 * * * *"]
