@@ -73,8 +73,9 @@ async function gemini(env, model, system, input, schema) {
     method: 'POST',
     headers: { 'content-type': 'application/json', 'x-goog-api-key': env.GEMINI_API_KEY.trim() },
     body: JSON.stringify({ model, system_instruction: system, input, store: false,
+      ...(model === GEMINI_FLASH && { generation_config: { thinking_level: 'low' } }),
       response_format: { type: 'text', mime_type: 'application/json', schema } }),
-    signal: AbortSignal.timeout(25000),
+    signal: AbortSignal.timeout(60000),
   });
   if (!r.ok) throw new Error('Gemini ' + r.status);
   const d = await r.json();
@@ -102,7 +103,7 @@ async function ask(env, model, system, input, schema, maxTokens) {
 // Teste rápido da chave, no máximo uma chamada a cada 5 min
 async function testGemini(env) {
   if (!env.GEMINI_API_KEY) return 'Chave GEMINI_API_KEY não encontrada na Cloudflare.';
-  const saved = await env.KV.get('teste');
+  const saved = await env.KV.get('teste2');
   if (saved) return saved;
   const results = [];
   for (const model of [GEMINI_LITE, GEMINI_FLASH]) {
@@ -115,7 +116,7 @@ async function testGemini(env) {
     }
   }
   const text = results.join('\n');
-  await env.KV.put('teste', text, { expirationTtl: 300 });
+  await env.KV.put('teste2', text, { expirationTtl: 300 });
   return text;
 }
 
