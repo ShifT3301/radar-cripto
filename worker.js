@@ -86,8 +86,10 @@ async function gemini(env, model, system, input, schema) {
 // Usa o Gemini se houver chave; se faltar ou falhar, usa a IA da Cloudflare
 async function ask(env, model, system, input, schema, maxTokens) {
   if (env.GEMINI_API_KEY) {
-    try { return await gemini(env, model, system, input, schema); }
-    catch (e) { console.log('Gemini falhou:', e.message); }
+    for (const m of new Set([model, GEMINI_LITE])) {
+      try { return await gemini(env, m, system, input, schema); }
+      catch (e) { console.log(m, 'falhou:', e.message); }
+    }
   }
   const out = await env.AI.run(MODEL, {
     messages: [{ role: 'system', content: system }, { role: 'user', content: input }],
@@ -285,7 +287,14 @@ async function dollar(){
     $('usd').textContent = money(Number(d.bid),'BRL');
     $('cusd').textContent = (Number(d.pctChange)>=0?'+':'') + Number(d.pctChange).toFixed(2) + '% no dia';
     $('cusd').className = Number(d.pctChange)>=0?'up':'down';
-  }catch(e){ $('usd').textContent = 'indisponível'; $('cusd').textContent = ''; }
+  }catch(e){
+    try{
+      const t = await (await fetch('https://data-api.binance.vision/api/v3/ticker/price?symbol=USDTBRL')).json();
+      if (!(Number(t.price) > 0)) throw new Error();
+      $('usd').textContent = money(Number(t.price),'BRL');
+      $('cusd').textContent = 'aproximado pelo USDT'; $('cusd').className = '';
+    }catch(e2){ $('usd').textContent = 'indisponível'; $('cusd').textContent = ''; }
+  }
 }
 select(coin); dollar(); setInterval(dollar, 60000);
 
