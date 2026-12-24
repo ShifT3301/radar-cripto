@@ -51,7 +51,8 @@ async function news() {
       return [];
     }
   }));
-  return { items: lists.flat().sort((a, b) => b.date - a.date), failed, at: Date.now() };
+  const NOISE = /lotof[áa]cil|mega-?sena|quina hoje|timemania|dia de sorte|lotomania|dupla sena|super sete/i;
+  return { items: lists.flat().filter(i => !NOISE.test(i.title)).sort((a, b) => b.date - a.date), failed, at: Date.now() };
 }
 
 const MODEL = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
@@ -75,7 +76,7 @@ async function gemini(env, model, system, input, schema) {
     body: JSON.stringify({ model, system_instruction: system, input, store: false,
       ...(model === GEMINI_FLASH && { generation_config: { thinking_level: 'low' } }),
       response_format: { type: 'text', mime_type: 'application/json', schema } }),
-    signal: AbortSignal.timeout(60000),
+    signal: AbortSignal.timeout(45000),
   });
   if (!r.ok) throw new Error('Gemini ' + r.status);
   const d = await r.json();
@@ -105,16 +106,15 @@ async function testGemini(env) {
   if (!env.GEMINI_API_KEY) return 'Chave GEMINI_API_KEY não encontrada na Cloudflare.';
   const saved = await env.KV.get('teste2');
   if (saved) return saved;
-  const results = [];
-  for (const model of [GEMINI_LITE, GEMINI_FLASH]) {
+  const results = await Promise.all([GEMINI_LITE, GEMINI_FLASH].map(async model => {
     try {
       await gemini(env, model, 'Responda em JSON.', 'Devolva ok verdadeiro.',
         { type: 'object', required: ['ok'], properties: { ok: { type: 'boolean' } } });
-      results.push(model + ': funcionando');
+      return model + ': funcionando';
     } catch (e) {
-      results.push(model + ': falhou (' + e.message + ')');
+      return model + ': falhou (' + e.message + ')';
     }
-  }
+  }));
   const text = results.join('\n');
   await env.KV.put('teste2', text, { expirationTtl: 300 });
   return text;
@@ -207,32 +207,82 @@ async function update(env) {
 
 const HTML = `<!doctype html>
 <html lang="pt-BR"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1117">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Radar Cripto">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='48' fill='%23f7931a'/%3E%3C/svg%3E">
 <title>Radar Cripto</title>
 <style>
-body{margin:0 auto;max-width:1200px;padding:16px;background:#0e1117;color:#e6e8eb;font:15px system-ui,sans-serif}
-h1{font-size:18px;margin:0 0 12px}
-.prices{display:flex;gap:10px;flex-wrap:wrap}
-.card{flex:1;min-width:150px;background:#171b23;border-radius:10px;padding:12px}
-.card b{display:block;font-size:24px;margin:4px 0}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0 auto;max-width:1200px;padding:0 max(12px,env(safe-area-inset-right)) calc(24px + env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));background:#0e1117;color:#e6e8eb;font:15px/1.45 system-ui,sans-serif}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:max(12px,env(safe-area-inset-top)) 0 4px}
+h1{font-size:19px;margin:0}
+small{color:#8b93a1;font-size:13px}
+button{background:#171b23;color:inherit;border:0;border-radius:22px;min-height:40px;padding:8px 15px;font:inherit;cursor:pointer;touch-action:manipulation;white-space:nowrap}
+button:active{transform:scale(.96)}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #f7931a;outline-offset:2px}
+button.on{background:#f7931a;color:#111;font-weight:600}
+.row{display:flex;gap:8px;overflow-x:auto;padding:8px 0;scrollbar-width:none;overscroll-behavior-x:contain}
+.row::-webkit-scrollbar{display:none}
+.stick{position:sticky;top:0;z-index:5;background:#0e1117}
+.prices{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.card{background:#171b23;border-radius:12px;padding:12px;min-width:0}
+.card:first-child{grid-column:1/-1}
+.card b{display:block;font-size:clamp(18px,5vw,28px);margin:2px 0;font-variant-numeric:tabular-nums}
+.card .lbl{display:block;color:#8b93a1;font-size:13px}
+.solo .card:not(:last-child){display:none}
+.solo .card:last-child{grid-column:1/-1}
 .up{color:#3fcf8e}.down{color:#ff6b6b}
-#chart{height:clamp(360px,60vw,720px);margin:14px 0}
-button{background:#171b23;color:inherit;border:0;border-radius:20px;padding:8px 14px;margin:0 4px 8px 0;cursor:pointer}
-button.on{background:#f7931a;color:#111}
-.n{display:block;background:#171b23;border-radius:10px;padding:12px;margin-bottom:8px;color:inherit;text-decoration:none}
-small{color:#8b93a1}
+#chartbox{position:relative;margin-top:10px}
+#chart{height:max(380px,min(60vw,720px))}
+#full{display:block;margin:6px 0 0 auto;font-size:13px}
+#chartbox.big{position:fixed;inset:0;z-index:20;margin:0;background:#0e1117;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 6px env(safe-area-inset-bottom)}
+#chartbox.big #chart{flex:1;height:auto;min-height:0}
+#chartbox.big #full{margin:6px auto}
+body.locked{overflow:hidden}
+#q{width:100%;background:#171b23;color:inherit;border:1px solid #262c38;border-radius:12px;padding:11px 14px;font:16px system-ui,sans-serif;margin-bottom:8px}
+#status{display:block;margin:0 0 10px}
+#list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:start}
+.n{display:block;background:#171b23;border-radius:12px;padding:13px;color:inherit;text-decoration:none;border-left:4px solid #3a4150;overflow-wrap:anywhere}
+a.n:active{background:#202633}
+.n.cripto{border-left-color:#f7931a}.n.economia{border-left-color:#4da3ff}.n.seguranca{border-left-color:#ff6b6b}
+.n .title{margin:4px 0 0;font-weight:500}
+.n b{display:block;margin-bottom:6px}
+.why{display:block;margin-top:8px}
+.bar{height:8px;border-radius:4px;background:#ff6b6b;overflow:hidden;margin:6px 0 10px}
+.bar i{display:block;height:100%;background:#3fcf8e}
+.wide{grid-column:1/-1}
+#more{display:block;margin:12px auto}
+#top{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:6;width:46px;height:46px;padding:0;background:#f7931a;color:#111;font-size:20px;box-shadow:0 4px 14px #0008}
+[hidden]{display:none!important}
+@media (min-width:700px){
+  body{padding-left:20px;padding-right:20px;font-size:16px}
+  .prices{grid-template-columns:repeat(3,1fr)}
+  .card:first-child{grid-column:auto}
+  .solo .card:last-child{grid-column:1/-1}
+  #list{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (hover:hover){button:not(.on):hover,a.n:hover{background:#202633}}
+@media (prefers-reduced-motion:reduce){button:active{transform:none}}
 </style></head><body>
-<h1>Radar Cripto</h1>
-<div id="coins"></div>
-<div class="prices">
-<div class="card"><span id="lUSDT"></span><b id="pUSDT">...</b><span id="cUSDT"></span></div>
-<div class="card"><span id="lBRL"></span><b id="pBRL">...</b><span id="cBRL"></span></div>
-<div class="card">Dólar comercial (USD/BRL)<b id="usd">...</b><span id="cusd"></span></div>
+<header><h1>Radar Cripto</h1><button id="refresh">↻ Atualizar</button></header>
+<nav id="coins" class="row stick"></nav>
+<div class="prices" id="prices">
+<div class="card"><span class="lbl" id="lUSDT"></span><b id="pUSDT">...</b><span id="cUSDT"></span></div>
+<div class="card"><span class="lbl" id="lBRL"></span><b id="pBRL">...</b><span id="cBRL"></span></div>
+<div class="card"><span class="lbl">Dólar (USD/BRL)</span><b id="usd">...</b><span id="cusd"></span></div>
 </div>
-<div id="chart"></div>
-<div id="tabs"></div>
-<p><small id="status">Carregando notícias...</small></p>
-<div id="list"></div>
+<div id="chartbox"><div id="chart"></div><button id="full">⛶ Tela cheia</button></div>
+<nav id="tabs" class="row stick"></nav>
+<input id="q" type="search" placeholder="Buscar nas notícias" aria-label="Buscar nas notícias">
+<small id="status">Carregando notícias...</small>
+<main id="list"></main>
+<button id="more" hidden>Ver mais notícias</button>
+<button id="top" aria-label="Voltar ao topo" hidden>↑</button>
 <script>
 const $ = id => document.getElementById(id);
 const COINS = {BTC:'Bitcoin',ETH:'Ethereum',SOL:'Solana',BNB:'BNB',XRP:'XRP',ADA:'Cardano',DOGE:'Dogecoin',USD:'Dólar'};
@@ -261,7 +311,7 @@ function chart(){
   w.className = 'tradingview-widget-container__widget'; w.style.height = '100%';
   sc.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
   sc.async = true;
-  sc.textContent = JSON.stringify({autosize:true,symbol:coin==='USD'?'FX_IDC:USDBRL':'BINANCE:'+coin+'USDT',interval:'60',theme:'dark',locale:'br',timezone:'America/Sao_Paulo'});
+  sc.textContent = JSON.stringify({autosize:true,symbol:coin==='USD'?'FX_IDC:USDBRL':'BINANCE:'+coin+'USDT',hide_side_toolbar:true,allow_symbol_change:false,interval:'60',theme:'dark',locale:'br',timezone:'America/Sao_Paulo'});
   box.append(w,sc); $('chart').replaceChildren(box);
 }
 function select(c){
@@ -276,10 +326,12 @@ function select(c){
     $('l'+q).textContent = coin + (q==='BRL'?'/BRL':'/USD (USDT)');
     $('p'+q).textContent = '...'; $('c'+q).textContent = '';
   }
-  for (const q of ['USDT','BRL']) $('p'+q).parentElement.style.display = coin==='USD' ? 'none' : '';
+  $('prices').classList.toggle('solo', coin==='USD');
   const old = ws; ws = null;
   if (old) old.close();
   if (coin !== 'USD') connect();
+  const on = $('coins').querySelector('.on');
+  if (on) $('coins').scrollLeft = on.offsetLeft - $('coins').clientWidth/2 + on.offsetWidth/2;
   chart();
 }
 async function dollar(){
@@ -300,27 +352,48 @@ async function dollar(){
 select(coin); dollar(); setInterval(dollar, 60000);
 
 const TABS = {todas:'Todas',importantes:'★ Importantes',projecao:'Projeção IA',cripto:'Cripto',economia:'Economia',seguranca:'Segurança'};
-let tab = 'todas', items = [], hist = { events: [], forecasts: [] };
-function shown(){
-  if (tab !== 'importantes') return items.filter(i => tab==='todas' || i.cat===tab);
+let tab = 'todas', items = [], hist = { events: [], forecasts: [] }, limit = 20, loadedAt = 0;
+const plain = t => t.normalize('NFD').replace(/[^ -~]/g,'').toLowerCase();
+function important(){
   const since = Date.now() - 48*3600e3;
   return items.filter(i => i.score >= 7 && i.date > since).sort((a,b) => b.score-a.score || b.date-a.date);
 }
-function card(title, lines){
-  const d = document.createElement('div'); d.className = 'n';
-  const t = document.createElement('b'); t.textContent = title; d.append(t);
-  for (const l of lines) { const p = document.createElement('div'); p.textContent = l; d.append(p); }
+function shown(){
+  const list = tab === 'importantes' ? important() : items.filter(i => tab==='todas' || i.cat===tab);
+  const q = plain($('q').value.trim());
+  return q ? list.filter(i => plain(i.title + ' ' + i.source).includes(q)) : list;
+}
+const when = t => new Date(t).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'});
+function ago(t){
+  const m = Math.round((Date.now()-t)/60000);
+  if (m < 1) return 'agora';
+  if (m < 60) return 'há ' + m + ' min';
+  if (m < 1440) return 'há ' + Math.floor(m/60) + ' h';
+  return when(t);
+}
+function el(tag, cls, text){
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+function card(title, lines, cls){
+  const d = el('div', cls ? 'n ' + cls : 'n');
+  d.append(el('b','',title));
+  for (const l of lines) d.append(el('div','',l));
   return d;
 }
 function report(){
-  const when = t => new Date(t).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'});
   const usd = v => money(v,'USD');
   const f = hist.forecasts[hist.forecasts.length-1];
-  const out = [card('Estimativa de IA, só para estudo', ['Pode errar muito e não é recomendação de investimento.'])];
-  if (!f) out.push(card('Ainda sem projeção', ['A primeira sai na próxima atualização automática (até 30 min).']));
+  const out = [card('Estimativa de IA, só para estudo', ['Pode errar muito e não é recomendação de investimento.'], 'wide')];
+  if (!f) out.push(card('Ainda sem projeção', ['A primeira sai na próxima atualização automática (até 30 min).'], 'wide'));
   else for (const [name, x] of [['Próximas 24 horas', f.h24], ['Próximos 7 dias', f.d7]]) {
-    out.push(card(name, ['Faixa: ' + usd(x.minimo) + ' a ' + usd(x.maximo), 'Chance de alta: ' + x.prob_alta + '%', x.analise,
-      'Gerada em ' + when(f.t) + ' com o BTC a ' + usd(f.price)]));
+    const c = card(name, ['Faixa: ' + usd(x.minimo) + ' a ' + usd(x.maximo), 'Chance de alta: ' + x.prob_alta + '%']);
+    const bar = el('div','bar'), fill = el('i');
+    fill.style.width = x.prob_alta + '%'; bar.append(fill);
+    c.append(bar, el('div','',x.analise), el('small','why','Gerada em ' + when(f.t) + ' com o BTC a ' + usd(f.price)));
+    out.push(c);
   }
   const done = hist.forecasts.filter(x => x.real !== undefined);
   const hits = done.filter(x => x.real >= x.h24.minimo && x.real <= x.h24.maximo).length;
@@ -332,37 +405,62 @@ function report(){
   $('list').replaceChildren(...out);
 }
 function render(){
+  const n = important().length, keep = $('tabs').scrollLeft;
   $('tabs').replaceChildren(...Object.entries(TABS).map(([k,v])=>{
-    const b = document.createElement('button');
-    b.textContent = v; b.className = k===tab?'on':''; b.onclick = ()=>{tab=k;render()};
+    const b = el('button', k===tab?'on':'', k==='importantes' && n ? v + ' (' + n + ')' : v);
+    b.onclick = ()=>{
+      tab = k; limit = 20; render();
+      // se já rolou para baixo, volta ao começo da lista
+      if ($('tabs').getBoundingClientRect().top <= 1) window.scrollTo(0, $('q').offsetTop - $('tabs').offsetHeight - 4);
+    };
     return b;
   }));
-  if (tab === 'projecao') return report();
-  $('list').replaceChildren(...shown().slice(0,60).map(i=>{
-    const a = document.createElement('a'), s = document.createElement('small'), t = document.createElement('div');
-    a.className='n'; a.href=i.link; a.target='_blank'; a.rel='noopener';
-    s.textContent = i.source + (i.date ? ' · ' + new Date(i.date).toLocaleString('pt-BR',{dateStyle:'short',timeStyle:'short'}) : '');
-    t.textContent = i.title;
-    a.append(s,t);
-    if (tab==='importantes') {
-      const w = document.createElement('small');
-      w.textContent = 'Impacto ' + i.score + '/10 · ' + i.why;
-      a.append(w);
-    }
+  $('tabs').scrollLeft = keep;
+  $('q').hidden = tab === 'projecao';
+  if (tab === 'projecao') { $('more').hidden = true; return report(); }
+  const list = shown();
+  $('more').hidden = list.length <= limit;
+  if (!list.length && loadedAt) return $('list').replaceChildren(card('Nada por aqui', [
+    tab==='importantes' ? 'Nenhuma notícia de impacto alto nas últimas 48h.' : 'Nenhuma notícia encontrada.'], 'wide'));
+  $('list').replaceChildren(...list.slice(0,limit).map(i=>{
+    const a = el('a', 'n ' + i.cat);
+    a.href=i.link; a.target='_blank'; a.rel='noopener';
+    a.append(el('small','', i.source + (i.date ? ' · ' + ago(i.date) : '')), el('div','title',i.title));
+    if (tab==='importantes') a.append(el('small','why','Impacto ' + i.score + '/10 · ' + i.why));
     return a;
   }));
 }
 async function load(){
+  $('refresh').disabled = true;
   try{
     const d = await (await fetch('/api/news')).json();
-    items = d.items;
+    items = d.items; loadedAt = Date.now();
     try { hist = await (await fetch('/api/forecast')).json(); } catch (e) {}
     render();
-    $('status').textContent = 'Atualizado às ' + new Date(d.at).toLocaleTimeString('pt-BR') +
+    $('status').textContent = 'Atualizado às ' + new Date(d.at).toLocaleTimeString('pt-BR',{timeStyle:'short'}) +
       (d.aiError ? ' · IA indisponível no momento' : '') +
       (d.failed.length ? ' · Fontes com falha: ' + d.failed.join(', ') : '');
   }catch(e){ $('status').textContent = 'Não consegui carregar as notícias.'; }
+  $('refresh').disabled = false;
 }
+function big(on){
+  $('chartbox').classList.toggle('big', on);
+  document.body.classList.toggle('locked', on);
+  $('full').textContent = on ? '✕ Fechar' : '⛶ Tela cheia';
+}
+$('full').onclick = () => big(!$('chartbox').classList.contains('big'));
+$('refresh').onclick = () => { load(); dollar(); };
+$('more').onclick = () => { limit += 20; render(); };
+$('q').oninput = () => { limit = 20; render(); };
+$('top').onclick = () => window.scrollTo({top:0, behavior:'smooth'});
+window.addEventListener('scroll', () => { $('top').hidden = window.scrollY < 800; }, {passive:true});
+document.addEventListener('keydown', e => { if (e.key === 'Escape') big(false); });
+// no celular a aba fica suspensa: atualiza ao voltar
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && Date.now() - loadedAt > 120000) { load(); dollar(); }
+});
+// os dois menus fixos se substituem: o de notícias cobre o de moedas
+$('tabs').style.zIndex = 6;
 render(); load(); setInterval(load, 5*60*1000);
 </script></body></html>`;
 
