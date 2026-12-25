@@ -389,7 +389,7 @@ async function account(env, req, route) {
   const origin = req.headers.get('origin');
   if (post && origin && origin !== new URL(req.url).origin) return reply(403, { message: 'Pedido recusado.' });
   const text = post ? await req.text() : '';
-  if (text.length > 8000) return reply(413, { message: 'Pedido grande demais.' });
+  if (text.length > 50000) return reply(413, { message: 'Pedido grande demais.' });
   let body = {};
   try { body = JSON.parse(text) || {}; } catch {}
 
@@ -433,7 +433,7 @@ async function account(env, req, route) {
   if (route === '/api/carteira') {
     // a carteira chega já cifrada pelo aparelho: aqui não dá para ler os valores
     const { iv, data } = body.box || {};
-    if (!/^[A-Za-z0-9_-]{16}$/.test(iv || '') || !/^[A-Za-z0-9_-]{20,6000}$/.test(data || '')) return reply(400, { message: 'Pedido inválido.' });
+    if (!/^[A-Za-z0-9_-]{16}$/.test(iv || '') || !/^[A-Za-z0-9_-]{20,40000}$/.test(data || '')) return reply(400, { message: 'Pedido inválido.' });
     await env.KV.put('wallet:' + s.user, JSON.stringify({ iv, data }));
     return reply(200, { user: s.user });
   }
@@ -583,7 +583,14 @@ header{flex-wrap:wrap}
 .f{display:block;margin-top:10px;font-size:14px;color:#8b93a1}
 .f input,.f select{display:block;width:100%;margin-top:4px;background:#0e1117;color:#e6e8eb;border:1px solid #262c38;border-radius:10px;padding:10px 12px;font:16px system-ui,sans-serif}
 .wsum{font-size:26px;font-weight:600}
-.wline{border-top:1px solid #262c38;padding:8px 0;margin-top:8px}
+.wline{border-top:1px solid #262c38;padding:10px 0;margin-top:8px}
+.wsave{margin-top:12px}
+.whead{display:flex;justify-content:space-between;gap:8px}
+.wgain{font-size:17px;font-weight:600;margin-top:2px}
+.wline summary{cursor:pointer;color:#8b93a1;font-size:13px;padding:6px 0 2px}
+.wline details div{font-size:14px;color:#b7bec9}
+.wop{display:flex;align-items:center;justify-content:space-between;gap:8px;border-top:1px solid #262c38;margin-top:8px}
+.wop .wline{border:0;margin:0}
 #more{display:block;margin:12px auto}
 #top{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:6;width:46px;height:46px;padding:0;background:#f7931a;color:#111;font-size:20px;box-shadow:0 4px 14px #0008}
 body.mywallet :is(#coins,#prices,#fng,#chartbox,#tabs,#q,#status){display:none!important}
@@ -872,63 +879,173 @@ function loginView(){
   c.append(form);
   return c;
 }
+// A carteira guarda cada compra e venda: {asset, type:'c' ou 'v', qty, total em R$, date}.
+// Lançamentos da versão antiga (só o total por moeda) viram uma compra.
+function toOps(list){
+  return list.map(w => w.type ? w : {asset:w.asset, type:'c', qty:w.qty, total:w.cost || null, date:''});
+}
+const round8 = v => Math.round(v * 1e8) / 1e8;
+const byDate = ops => ops.slice().sort((a,b) => a.date < b.date ? -1 : a.date > b.date ? 1 : 0);
+// Preço médio: a venda abate o custo médio e a diferença vira lucro ou prejuízo realizado.
+// Devolve null se em algum momento vender mais do que havia.
+function positions(ops){
+  const out = {};
+  for (const o of byDate(ops)) {
+    const p = out[o.asset] || (out[o.asset] = {qty:0, cost:0, realized:0, unknown:false, sold:false, partial:false});
+    if (o.type === 'c') {
+      p.qty = round8(p.qty + o.qty);
+      if (o.total === null) p.unknown = true; else p.cost += o.total;
+    } else {
+      if (o.qty > p.qty + 1e-9) return null;
+      const part = p.cost * o.qty / p.qty;
+      if (p.unknown) p.partial = true; else { p.realized += o.total - part; p.sold = true; }
+      p.cost -= part;
+      p.qty = round8(p.qty - o.qty);
+      if (p.qty === 0) { p.cost = 0; p.unknown = false; }
+    }
+  }
+  return out;
+}
+const amount = v => v.toLocaleString('pt-BR',{maximumFractionDigits:8});
+const signed = v => (v >= 0 ? '+' : '-') + brl(Math.abs(v));
+const percent = (now, paid) => (now >= paid ? '+' : '-') + Math.abs((now/paid - 1)*100).toFixed(1).replace('.', ',') + '%';
 function walletView(){
-  const c = el('div','n wide');
-  c.append(el('b','','Carteira de ' + walletUser));
+  const c = el('div','wide');
+  const home = el('div','n'), edit = el('div','n');
+  edit.hidden = true;
+
+  // tela principal
   const totals = el('div'); totals.id = 'wtotal';
   const rows = el('div'); rows.id = 'wrows';
-  const form = el('form');
+  const add = el('button','on','Cadastrar valores');
+  const out = el('button','','Sair da conta');
+  out.onclick = async () => { try{ await api('/api/conta/sair', {}); }catch(e){} leave(); };
+  const actions = el('div','row'); actions.append(add, out);
+  home.append(el('b','','Carteira de ' + walletUser), totals, actions, rows,
+    el('small','why','Valores aproximados pela Binance: no Mercado Pago o preço muda um pouco.'));
+
+  // tela de cadastro
+  const back = el('button','','← Voltar');
+  const buy = el('button','on','Compra'), sell = el('button','','Venda');
+  buy.type = sell.type = 'button';
+  const kind = el('div','row'); kind.append(buy, sell);
   const [la, asset] = field('Moeda', {options: Object.entries(COINS)});
-  const [lq, qty] = field('Quantidade que você tem', {inputMode:'decimal', placeholder:'ex.: 0,0025'});
-  const [lc, cost] = field('Quanto pagou no total, em R$ (opcional)', {inputMode:'decimal', placeholder:'ex.: 500,00'});
-  const save = el('button','on','Salvar'), msg = el('div','why');
-  const fill = () => {
-    const i = wallet.find(w => w.asset === asset.value);
-    qty.value = i ? String(i.qty).replace('.', ',') : '';
-    cost.value = i && i.cost ? String(i.cost).replace('.', ',') : '';
+  const [lq, qty] = field('Quantidade', {inputMode:'decimal', placeholder:'ex.: 0,0025'});
+  const [lt, total] = field('Valor', {inputMode:'decimal', placeholder:'ex.: 500,00'});
+  const today = new Date().toLocaleDateString('en-CA');
+  const [ld, date] = field('Data', {type:'date', value:today, max:today});
+  const have = el('div','why'), save = el('button','on wsave',''), msg = el('div','why');
+  const history = el('div');
+  let type = 'c';
+  const held = () => ((positions(wallet) || {})[asset.value] || {qty:0}).qty;
+  const refresh = () => {
+    buy.className = type === 'c' ? 'on' : ''; sell.className = type === 'v' ? 'on' : '';
+    lq.firstChild.textContent = type === 'c' ? 'Quantidade comprada' : 'Quantidade vendida';
+    lt.firstChild.textContent = type === 'c' ? 'Quanto pagou no total (R$)' : 'Quanto recebeu no total (R$)';
+    save.textContent = type === 'c' ? 'Salvar compra' : 'Salvar venda';
+    have.textContent = 'Você tem ' + amount(held()) + ' de ' + COINS[asset.value] + '.';
   };
-  asset.onchange = fill; fill();
-  form.onsubmit = async e => {
-    e.preventDefault();
-    const q = number(qty.value), paid = number(cost.value);
-    if (!(q >= 0) || !(paid >= 0)) { msg.textContent = 'Use só números, por exemplo 0,0025.'; return; }
-    const next = wallet.filter(w => w.asset !== asset.value);
-    if (q > 0) next.push({asset:asset.value, qty:q, cost:paid});
-    save.disabled = true;
+  const list = () => {
+    const items = byDate(wallet).reverse().map(o => {
+      const line = el('div','wline');
+      line.append(el('div','', (o.type === 'c' ? 'Compra' : 'Venda') + ' · ' + amount(o.qty) + ' ' + COINS[o.asset]),
+        el('small','', (o.total === null ? 'valor não informado' : brl(o.total)) + (o.date ? ' · ' + o.date.split('-').reverse().join('/') : '')));
+      const del = el('button','','Apagar');
+      del.onclick = async () => {
+        // pede um segundo toque antes de apagar
+        if (del.textContent === 'Apagar') { del.textContent = 'Confirmar?'; return; }
+        const same = JSON.stringify(o);
+        await change(ops => {
+          const n = ops.findIndex(x => JSON.stringify(x) === same);
+          return n < 0 ? ops : ops.filter((x,i) => i !== n);
+        }, 'Lançamento apagado.', 'Não dá para apagar: há uma venda que depende dessa compra. Apague a venda antes.');
+      };
+      const wrap = el('div','wop'); wrap.append(line, del);
+      return wrap;
+    });
+    history.replaceChildren(...(items.length ? items : [el('small','why','Nenhum lançamento ainda.')]));
+  };
+  // busca a versão mais nova antes de gravar, para não apagar o que foi lançado em outro aparelho
+  async function change(edit, done, invalid){
+    save.disabled = true; msg.textContent = 'Salvando...';
     try{
-      const r = await api('/api/carteira', {box: await seal(next)});
-      if (r.status === 401) return leave();
-      if (!r.ok) throw 0;
-      wallet = next; msg.textContent = q > 0 ? 'Salvo.' : 'Removido.'; values();
+      const now = await api('/api/carteira');
+      if (now.status === 401) return leave();
+      if (!now.ok) throw 0;
+      const next = edit(toOps(now.data.box ? await unseal(now.data.box) : []));
+      if (!positions(next)) { msg.textContent = invalid; }
+      else if (next.length > 300) { msg.textContent = 'Limite de 300 lançamentos atingido.'; }
+      else {
+        const r = await api('/api/carteira', {box: await seal(next)});
+        if (r.status === 401) return leave();
+        if (!r.ok) throw 0;
+        wallet = next; msg.textContent = done; values(); list(); refresh();
+        save.disabled = false;
+        return true;
+      }
     }catch(e){ msg.textContent = 'Não consegui salvar. Tente de novo.'; }
     save.disabled = false;
+  }
+  const form = el('form');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const q = round8(number(qty.value)), v = number(total.value);
+    if (!(q > 0) || !(v > 0)) { msg.textContent = 'Preencha a quantidade e o valor em reais, só com números.'; return; }
+    const op = {asset:asset.value, type:type, qty:q, total:v, date:date.value || today};
+    const ok = await change(ops => ops.concat(op), type === 'c' ? 'Compra salva.' : 'Venda salva.',
+      'Na data escolhida você não tinha essa quantidade. Confira a quantidade, a data e se a compra foi lançada.');
+    if (ok) { qty.value = ''; total.value = ''; }
   };
-  const out = el('button','','Sair da conta');
-  out.type = 'button';
-  out.onclick = async () => { try{ await api('/api/conta/sair', {}); }catch(e){} leave(); };
-  const row = el('div','row'); row.append(save, out);
-  form.append(la, lq, lc, row, msg, el('small','why','Para remover uma moeda, deixe a quantidade vazia e salve. Valores aproximados pela Binance: no Mercado Pago o preço muda um pouco.'));
-  c.append(totals, rows, el('div','why','Adicionar ou alterar'), form);
+  form.append(kind, la, have, lq, lt, ld, save, msg);
+  buy.onclick = () => { type = 'c'; msg.textContent = ''; refresh(); };
+  sell.onclick = () => { type = 'v'; msg.textContent = ''; refresh(); };
+  asset.onchange = () => { msg.textContent = ''; refresh(); };
+  edit.append(back, el('b','why','Cadastro de valores'), form, el('b','why','Lançamentos'), history);
+
+  add.onclick = () => { home.hidden = true; edit.hidden = false; msg.textContent = ''; refresh(); list(); window.scrollTo(0, 0); };
+  back.onclick = () => { edit.hidden = true; home.hidden = false; window.scrollTo(0, 0); };
+  c.append(home, edit);
   return c;
 }
-const gain = (now, paid) => (now >= paid ? '+' : '-') + brl(Math.abs(now - paid)) + ' (' + (now >= paid ? '+' : '-') + Math.abs((now/paid - 1)*100).toFixed(1).replace('.', ',') + '%)';
 function values(){
   const totals = walletBox && walletBox.querySelector('#wtotal');
   if (!totals || !wallet) return;
-  let sum = 0, paid = 0, withCost = 0, missing = false;
-  const lines = wallet.map(w => {
-    const price = quotes[w.asset];
+  const all = positions(wallet) || {};
+  const box = walletBox.querySelector('#wrows');
+  const open = new Set([...box.querySelectorAll('details[open]')].map(d => d.dataset.asset));
+  let sum = 0, known = 0, paid = 0, realized = 0, sold = false, missing = false;
+  const lines = Object.keys(all).map(k => {
+    const p = all[k], price = quotes[k];
     const line = el('div','wline');
-    line.append(el('div','', COINS[w.asset] + ' · ' + w.qty.toLocaleString('pt-BR',{maximumFractionDigits:8})));
-    if (!price) { missing = true; line.append(el('small','','preço indisponível agora')); return line; }
-    const v = w.qty * price; sum += v;
-    line.append(el('div','', brl(v)));
-    if (w.cost) { paid += w.cost; withCost += v; line.append(el('small', v >= w.cost ? 'up' : 'down', gain(v, w.cost))); }
+    if (p.sold) { sold = true; realized += p.realized; }
+    const head = el('div','whead'); head.append(el('b','', COINS[k]));
+    line.append(head);
+    const info = [];
+    if (p.qty > 0) {
+      if (!price) { missing = true; head.append(el('span','','preço indisponível')); }
+      else {
+        const v = p.qty * price; sum += v;
+        head.append(el('span','', brl(v)));
+        if (!p.unknown && p.cost > 0) {
+          known += v; paid += p.cost;
+          line.append(el('div', 'wgain ' + (v >= p.cost ? 'up' : 'down'), (v >= p.cost ? 'Lucro ' : 'Prejuízo ') + signed(v - p.cost) + ' (' + percent(v, p.cost) + ')'));
+        } else line.append(el('small','','Sem o valor pago, não dá para calcular o lucro.'));
+      }
+      info.push('Quantidade: ' + amount(p.qty));
+      if (!p.unknown) info.push('Investido: ' + brl(p.cost), 'Preço médio: ' + brl(p.cost / p.qty));
+      if (price) info.push('Preço agora: ' + brl(price));
+    } else head.append(el('span','','vendido'));
+    if (p.sold) info.push('Já realizado em vendas: ' + signed(p.realized));
+    if (p.partial) info.push('Há venda sem o valor da compra, fora da conta de lucro.');
+    const more = el('details'); more.dataset.asset = k; more.open = open.has(k);
+    more.append(el('summary','','Ver detalhes'), ...info.map(t => el('div','',t)));
+    line.append(more);
     return line;
   });
-  walletBox.querySelector('#wrows').replaceChildren(...lines);
-  const head = [el('div','wsum', !wallet.length ? 'Nada lançado ainda' : missing && !sum ? 'Buscando preços...' : brl(sum))];
-  if (paid && !missing) head.push(el('div', withCost >= paid ? 'up' : 'down', gain(withCost, paid) + ' sobre o que você pagou'));
+  box.replaceChildren(...lines);
+  const head = [el('small','why', 'Valor atual'), el('div','wsum', !wallet.length ? 'Nada lançado ainda' : missing && !sum ? 'Buscando preços...' : brl(sum))];
+  if (paid && !missing) head.push(el('div', 'wgain ' + (known >= paid ? 'up' : 'down'), (known >= paid ? 'Lucro ' : 'Prejuízo ') + signed(known - paid) + ' (' + percent(known, paid) + ')'));
+  if (sold) head.push(el('div', realized >= 0 ? 'up' : 'down', 'Já realizado em vendas: ' + signed(realized)));
   totals.replaceChildren(...head);
 }
 async function quote(){
@@ -955,10 +1072,10 @@ async function openWallet(){
     if (!secret) { const k = await readKey(); if (k && k.user === walletUser) secret = k.key; }
     if (!secret) return leave();
     if (r.data.items) {
-      wallet = r.data.items;
+      wallet = toOps(r.data.items);
       await api('/api/carteira', {box: await seal(wallet)});
     } else {
-      try{ wallet = r.data.box ? await unseal(r.data.box) : []; }catch(e){ return leave(); }
+      try{ wallet = toOps(r.data.box ? await unseal(r.data.box) : []); }catch(e){ return leave(); }
     }
     showWallet(walletView()); values(); quote();
   }catch(e){ walletBox = null; if (tab === 'carteira') $('list').replaceChildren(card('Carteira', ['Não consegui conectar. Volte às notícias e abra de novo.'], 'wide')); }
