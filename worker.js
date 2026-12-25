@@ -1116,12 +1116,12 @@ const SECURITY = {
 };
 
 // A política só libera o script da própria página (pelo hash) e os endereços que o app usa.
-async function page(html = HTML, extra = {}) {
+async function page(html = HTML, extra = {}, hosts = '') {
   const script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
   const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(script)))));
   const csp = [
     "default-src 'none'", "script-src 'sha256-" + hash + "'", "style-src 'unsafe-inline'", "img-src 'self' data:",
-    "connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision https://economia.awesomeapi.com.br https://api.alternative.me",
+    "connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision https://economia.awesomeapi.com.br https://api.alternative.me" + hosts,
     'frame-src https://www.tradingview-widget.com', "manifest-src 'self'", "worker-src 'self'", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
   ].join('; ');
   return new Response(html, { headers: { ...SECURITY, ...extra, 'content-security-policy': csp, 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-cache' } });
@@ -1145,7 +1145,7 @@ export default {
     }
     const route = new URL(req.url).pathname;
     // Radar Invest em teste: só por link, sem botão no app
-    if (route === '/teste-invest') return page(INVEST_HTML, { 'x-robots-tag': 'noindex, nofollow' });
+    if (route === '/teste-invest') return page(INVEST_HTML, { 'x-robots-tag': 'noindex, nofollow' }, ' https://api.bcb.gov.br');
     if (route.startsWith('/api/teste-invest/')) return invest(req, route);
     if (route === '/sw.js') return new Response(SW, { headers: { 'content-type': 'text/javascript', 'cache-control': 'no-cache' } });
     if (route === '/api/push/chave') return Response.json({ key: (await vapid(env)).pub });

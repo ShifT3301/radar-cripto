@@ -26,13 +26,6 @@ async function history(symbol, range = '10y') {
   return { name: r.meta.longName || r.meta.shortName || symbol, price: r.meta.regularMarketPrice, currency: r.meta.currency, prices, dividends };
 }
 
-// Séries mensais do Banco Central (4391 = CDI, 433 = IPCA)
-async function bcb(code) {
-  const year = new Date().getUTCFullYear();
-  const rows = await get('https://api.bcb.gov.br/dados/serie/bcdata.sgs.' + code + '/dados?formato=json&dataInicial=01/01/' + (year - 10) + '&dataFinal=31/12/' + year);
-  return Object.fromEntries(rows.map(x => [x.data.slice(6) + '-' + x.data.slice(3, 5), Number(x.valor) / 100]));
-}
-
 async function fundamentals(symbol) {
   const types = FIELDS.split(',').map(f => 'annual' + f).concat('trailingNetIncome').join(',');
   const now = Math.floor(Date.now() / 1000);
@@ -58,8 +51,8 @@ export async function invest(req, route) {
   const t = (new URL(req.url).searchParams.get('t') || '').toUpperCase().trim();
   const json = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } });
   if (route === '/api/teste-invest/base') {
-    const [cdi, ipca, ibov] = await Promise.all([soft(bcb(4391)), soft(bcb(433)), soft(history('^BVSP'))]);
-    return json({ cdi, ipca, ibov: ibov && ibov.prices });
+    const ibov = await soft(history('^BVSP'));
+    return json({ ibov: ibov && ibov.prices });
   }
   if (!/^[A-Z][A-Z0-9]{3}[0-9]{1,2}$/.test(t)) return json({ error: 'Use um código da B3, como PETR4, VALE3 ou HGLG11.' }, 400);
   try {
@@ -293,12 +286,27 @@ function compare(months, initial, monthly, rate) {
   });
 }
 
+// CDI (4391) e IPCA (433) mensais. O Banco Central recusa o servidor, então o próprio aparelho busca.
+function bcb(code) {
+  var year = new Date().getFullYear();
+  return fetch('https://api.bcb.gov.br/dados/serie/bcdata.sgs.' + code + '/dados?formato=json&dataInicial=01/01/' + (year - 10) + '&dataFinal=31/12/' + year)
+    .then(function (r) { if (!r.ok) throw new Error(); return r.json(); })
+    .then(function (rows) {
+      var out = {};
+      rows.forEach(function (x) { out[x.data.slice(6) + '-' + x.data.slice(3, 5)] = Number(x.valor) / 100; });
+      return out;
+    }).catch(function () { return null; });
+}
+function loadBase() {
+  return Promise.all([load('/api/teste-invest/base'), bcb(4391), bcb(433)]).then(function (r) { return { ibov: r[0].ibov, cdi: r[1], ipca: r[2] }; });
+}
+
 function runSim() {
   var out = id('rsim'), t = id('st').value.trim().toUpperCase();
   var initial = number(id('si').value), monthly = number(id('sm').value);
   if (!ok(initial) || !ok(monthly) || initial + monthly === 0) { out.textContent = 'Informe os valores em reais.'; return; }
   out.textContent = 'Buscando dados…';
-  var wait = base ? Promise.resolve(base) : load('/api/teste-invest/base');
+  var wait = base && base.cdi && base.ipca ? Promise.resolve(base) : loadBase();
   Promise.all([load('/api/teste-invest/ativo?t=' + encodeURIComponent(t)), wait]).then(function (r) {
     var data = r[0];
     base = r[1];
@@ -325,6 +333,7 @@ function runSim() {
     out.appendChild(el('h2', 'Evolução do patrimônio'));
     lines(out, months, series);
     group(out, 'Com os mesmos aportes, teria virado', series.slice(1, -1).map(function (s) { return [s.name, money(s.values[s.values.length - 1])]; }));
+    if (!base.cdi || !base.ipca) out.appendChild(el('p', 'O Banco Central não respondeu agora, então CDI ou IPCA ficou de fora. Toque em Simular de novo.', 'muted'));
     out.appendChild(el('p', 'Simplificações do teste: compras no fechamento de cada mês, cotas fracionadas, dividendo contado no mês da data ex, sem taxas nem impostos. Desdobramentos já vêm ajustados nos preços.', 'muted'));
   }).catch(function (e) { out.textContent = e.message; });
 }
