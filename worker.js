@@ -586,6 +586,7 @@ header{flex-wrap:wrap}
 .wline{border-top:1px solid #262c38;padding:8px 0;margin-top:8px}
 #more{display:block;margin:12px auto}
 #top{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:6;width:46px;height:46px;padding:0;background:#f7931a;color:#111;font-size:20px;box-shadow:0 4px 14px #0008}
+body.mywallet :is(#coins,#prices,#fng,#chartbox,#tabs,#q,#status){display:none!important}
 [hidden]{display:none!important}
 @media (min-width:700px){
   body{padding-left:20px;padding-right:20px;font-size:16px}
@@ -597,7 +598,7 @@ header{flex-wrap:wrap}
 @media (hover:hover){button:not(.on):hover,a.n:hover{background:#202633}}
 @media (prefers-reduced-motion:reduce){button:active{transform:none}}
 </style></head><body>
-<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="login" class="on">Entrar</button></span></header>
+<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="wallet">Minha carteira</button></span></header>
 <div id="bellmsg" hidden style="margin:0 0 8px;font-size:14px;opacity:.85"></div>
 <nav id="coins" class="row stick"></nav>
 <div class="prices" id="prices">
@@ -683,7 +684,7 @@ async function dollar(){
 select(coin); dollar(); setInterval(dollar, 60000);
 
 const AGENDA = ${JSON.stringify(AGENDA)};
-const TABS = {todas:'Todas',importantes:'★ Importantes',projecao:'Projeção IA',carteira:'Minha carteira',cripto:'Cripto',economia:'Economia',seguranca:'Segurança'};
+const TABS = {todas:'Todas',importantes:'★ Importantes',projecao:'Projeção IA',cripto:'Cripto',economia:'Economia',seguranca:'Segurança'};
 let tab = 'todas', items = [], hist = { events: [], forecasts: [] }, limit = 20, loadedAt = 0, summary = {}, candles = [];
 const plain = t => t.normalize('NFD').replace(/[^ -~]/g,'').toLowerCase();
 function important(){
@@ -845,7 +846,6 @@ function field(label, attrs){
   return [l, i];
 }
 function loginView(){
-  $('login').textContent = 'Entrar';
   const c = card('Minha carteira', ['Cada pessoa tem sua conta e vê só os próprios valores. Guarde a senha: não há como recuperá-la.'], 'wide');
   const form = el('form');
   const [lu, user] = field('Usuário', {name:'username', autocomplete:'username', autocapitalize:'none', spellcheck:false});
@@ -873,7 +873,6 @@ function loginView(){
   return c;
 }
 function walletView(){
-  $('login').textContent = '' + walletUser;
   const c = el('div','n wide');
   c.append(el('b','','Carteira de ' + walletUser));
   const totals = el('div'); totals.id = 'wtotal';
@@ -962,7 +961,7 @@ async function openWallet(){
       try{ wallet = r.data.box ? await unseal(r.data.box) : []; }catch(e){ return leave(); }
     }
     showWallet(walletView()); values(); quote();
-  }catch(e){ walletBox = null; if (tab === 'carteira') $('list').replaceChildren(card('Carteira', ['Não consegui conectar. Toque na aba de novo.'], 'wide')); }
+  }catch(e){ walletBox = null; if (tab === 'carteira') $('list').replaceChildren(card('Carteira', ['Não consegui conectar. Volte às notícias e abra de novo.'], 'wide')); }
 }
 setInterval(quote, 10000);
 function render(){
@@ -977,6 +976,10 @@ function render(){
     return b;
   }));
   $('tabs').scrollLeft = keep;
+  const inWallet = tab === 'carteira';
+  document.body.classList.toggle('mywallet', inWallet);
+  $('wallet').className = inWallet ? 'on' : '';
+  $('wallet').textContent = inWallet ? '← Notícias' : 'Minha carteira';
   $('q').hidden = tab === 'projecao' || tab === 'carteira';
   if (tab === 'carteira') {
     $('more').hidden = true;
@@ -1038,12 +1041,11 @@ function big(on){
 }
 $('full').onclick = () => big(!$('chartbox').classList.contains('big'));
 $('refresh').onclick = () => { load(); dollar(); };
-// botão do topo: abre a carteira, onde ficam o login e a criação de conta
-$('login').onclick = () => {
-  tab = 'carteira'; render();
-  window.scrollTo(0, $('list').offsetTop - $('tabs').offsetHeight - 4);
+// a carteira fica no topo; o login e a criação de conta aparecem dentro dela
+$('wallet').onclick = () => {
+  tab = tab === 'carteira' ? 'todas' : 'carteira'; limit = 20; render();
+  window.scrollTo(0, 0);
 };
-readKey().then(k => { if (k) $('login').textContent = '' + k.user; });
 $('more').onclick = () => { limit += 20; render(); };
 $('q').oninput = () => { limit = 20; render(); };
 $('top').onclick = () => window.scrollTo({top:0, behavior:'smooth'});
