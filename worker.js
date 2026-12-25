@@ -153,6 +153,38 @@ async function market() {
 }
 
 // Registra a reação do preço às notícias fortes e gera a projeção a cada 6 h
+// Datas oficiais de 2027 (federalreserve.gov, bls.gov e calendário do Copom). Podem mudar; rever no fim do ano.
+const AGENDA = [
+  ['2027-01-13', 'Inflação nos EUA (CPI)'],
+  ['2027-01-27', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-01-27', 'Juros nos EUA: decisão do Fed'],
+  ['2027-02-11', 'Inflação nos EUA (CPI)'],
+  ['2027-03-10', 'Inflação nos EUA (CPI)'],
+  ['2027-03-17', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-03-17', 'Juros nos EUA: decisão do Fed'],
+  ['2027-04-13', 'Inflação nos EUA (CPI)'],
+  ['2027-04-28', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-04-28', 'Juros nos EUA: decisão do Fed'],
+  ['2027-05-12', 'Inflação nos EUA (CPI)'],
+  ['2027-06-09', 'Juros nos EUA: decisão do Fed'],
+  ['2027-06-10', 'Inflação nos EUA (CPI)'],
+  ['2027-06-16', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-07-14', 'Inflação nos EUA (CPI)'],
+  ['2027-07-28', 'Juros nos EUA: decisão do Fed'],
+  ['2027-08-04', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-08-11', 'Inflação nos EUA (CPI)'],
+  ['2027-09-14', 'Inflação nos EUA (CPI)'],
+  ['2027-09-15', 'Juros nos EUA: decisão do Fed'],
+  ['2027-09-22', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-10-14', 'Inflação nos EUA (CPI)'],
+  ['2027-10-27', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-11-10', 'Inflação nos EUA (CPI)'],
+  ['2027-11-17', 'Juros nos EUA: decisão do Fed'],
+  ['2027-12-08', 'Juros no Brasil: decisão do Copom (Selic)'],
+  ['2027-12-10', 'Inflação nos EUA (CPI)'],
+];
+const upcoming = (today, n) => AGENDA.filter(e => e[0] >= today).slice(0, n);
+
 async function analyze(env, data) {
   const h = (await env.KV.get('hist', 'json')) || { events: [], forecasts: [] };
   const now = Date.now();
@@ -172,6 +204,7 @@ async function analyze(env, data) {
   if (top.length && (!last || now - last.t >= 6 * HOUR - 5 * 60e3)) {
     const input = {
       preco_atual: price, fechamentos_diarios: closes,
+      proximos_eventos: upcoming(brasilia().day, 4),
       noticias: top.map(i => ({ titulo: i.title.slice(0, 160), nota: i.score })),
       reacoes_passadas_24h: h.events.filter(e => e.pct !== undefined).slice(-30).map(e => ({ titulo: e.title, variacao_pct: e.pct })),
     };
@@ -423,6 +456,11 @@ async function alerts(env, data, summary) {
       await send('Resumo do dia', summary.facts.map((f, n) => (n + 1) + '. ' + f).join('\n'));
       st.summary = day;
     }
+    const todayEvents = AGENDA.filter(e => e[0] === day);
+    if (todayEvents.length && st.agenda !== day && brasilia().hour >= 7) {
+      await send('Hoje na agenda', todayEvents.map(e => e[1]).join('. ') + '. O preço pode oscilar mais.');
+      st.agenda = day;
+    }
     if (st.pct !== day) {
       const t = await (await fetch('https://data-api.binance.vision/api/v3/ticker/24hr?symbol=BTCUSDT')).json().catch(() => ({}));
       if (Math.abs(Number(t.priceChangePercent)) >= 5) {
@@ -640,6 +678,7 @@ async function dollar(){
 }
 select(coin); dollar(); setInterval(dollar, 60000);
 
+const AGENDA = ${JSON.stringify(AGENDA)};
 const TABS = {todas:'Todas',importantes:'★ Importantes',projecao:'Projeção IA',carteira:'Minha carteira',cripto:'Cripto',economia:'Economia',seguranca:'Segurança'};
 let tab = 'todas', items = [], hist = { events: [], forecasts: [] }, limit = 20, loadedAt = 0, summary = {}, candles = [];
 const plain = t => t.normalize('NFD').replace(/[^ -~]/g,'').toLowerCase();
@@ -965,6 +1004,10 @@ function render(){
   });
   if (tab==='importantes' && summary.facts && !$('q').value.trim())
     cards.unshift(card('Resumo de ' + summary.day.split('-').reverse().join('/'), summary.facts.map(f => '• ' + f), 'wide'));
+  const today = new Date().toLocaleDateString('en-CA', {timeZone:'America/Sao_Paulo'});
+  const next = AGENDA.filter(e => e[0] >= today).slice(0, 4);
+  if (tab==='importantes' && next.length && !$('q').value.trim())
+    cards.unshift(card('Agenda que mexe com o mercado', next.map(e => e[0].split('-').reverse().join('/') + ' · ' + e[1]), 'wide'));
   $('list').replaceChildren(...cards);
 }
 async function load(){
