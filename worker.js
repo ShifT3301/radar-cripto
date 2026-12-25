@@ -576,6 +576,9 @@ a.n:active{background:#202633}
 .bar{height:8px;border-radius:4px;background:#ff6b6b;overflow:hidden;margin:6px 0 10px}
 .bar i{display:block;height:100%;background:#3fcf8e}
 .wide{grid-column:1/-1}
+header{flex-wrap:wrap}
+.actions{display:flex;gap:6px;margin-left:auto}
+.actions button{padding:8px 12px;font-size:14px}
 .f{display:block;margin-top:10px;font-size:14px;color:#8b93a1}
 .f input,.f select{display:block;width:100%;margin-top:4px;background:#0e1117;color:#e6e8eb;border:1px solid #262c38;border-radius:10px;padding:10px 12px;font:16px system-ui,sans-serif}
 .wsum{font-size:26px;font-weight:600}
@@ -593,7 +596,7 @@ a.n:active{background:#202633}
 @media (hover:hover){button:not(.on):hover,a.n:hover{background:#202633}}
 @media (prefers-reduced-motion:reduce){button:active{transform:none}}
 </style></head><body>
-<header><h1>Radar Cripto</h1><span><button id="bell">🔔 Avisos</button> <button id="refresh">↻ Atualizar</button></span></header>
+<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="login" class="on">👤 Entrar</button></span></header>
 <div id="bellmsg" hidden style="margin:0 0 8px;font-size:14px;opacity:.85"></div>
 <nav id="coins" class="row stick"></nav>
 <div class="prices" id="prices">
@@ -841,6 +844,7 @@ function field(label, attrs){
   return [l, i];
 }
 function loginView(){
+  $('login').textContent = '👤 Entrar';
   const c = card('Minha carteira', ['Cada pessoa tem sua conta e vê só os próprios valores. Guarde a senha: não há como recuperá-la.'], 'wide');
   const form = el('form');
   const [lu, user] = field('Usuário', {name:'username', autocomplete:'username', autocapitalize:'none', spellcheck:false});
@@ -868,6 +872,7 @@ function loginView(){
   return c;
 }
 function walletView(){
+  $('login').textContent = '👤 ' + walletUser;
   const c = el('div','n wide');
   c.append(el('b','','Carteira de ' + walletUser));
   const totals = el('div'); totals.id = 'wtotal';
@@ -1032,6 +1037,12 @@ function big(on){
 }
 $('full').onclick = () => big(!$('chartbox').classList.contains('big'));
 $('refresh').onclick = () => { load(); dollar(); };
+// botão do topo: abre a carteira, onde ficam o login e a criação de conta
+$('login').onclick = () => {
+  tab = 'carteira'; render();
+  window.scrollTo(0, $('list').offsetTop - $('tabs').offsetHeight - 4);
+};
+readKey().then(k => { if (k) $('login').textContent = '👤 ' + k.user; });
 $('more').onclick = () => { limit += 20; render(); };
 $('q').oninput = () => { limit = 20; render(); };
 $('top').onclick = () => window.scrollTo({top:0, behavior:'smooth'});
