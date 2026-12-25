@@ -330,14 +330,13 @@ self.addEventListener('notificationclick', function (e) {
 
 // ---- Contas e carteira ----
 // A senha não sai do aparelho: o navegador deriva uma chave (PBKDF2) e aqui só fica o hash dela com sal.
-const ASSETS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'USD'];
 const sha = async t => b64(await crypto.subtle.digest('SHA-256', enc.encode(t)));
 const random = n => b64(crypto.getRandomValues(new Uint8Array(n)));
-const cookie = (value, age) => 'sessao=' + value + '; Path=/; Max-Age=' + age + '; HttpOnly; Secure; SameSite=Strict';
+const cookie = (value, age) => '__Host-sessao=' + value + '; Path=/; Max-Age=' + age + '; HttpOnly; Secure; SameSite=Strict';
 const reply = (status, body, set) => Response.json(body, { status, headers: { 'cache-control': 'no-store', ...(set ? { 'set-cookie': set } : {}) } });
 
 async function session(env, req) {
-  const token = /(?:^|; )sessao=([A-Za-z0-9_-]{20,})/.exec(req.headers.get('cookie') || '')?.[1];
+  const token = /(?:^|; )__Host-sessao=([A-Za-z0-9_-]{20,})/.exec(req.headers.get('cookie') || '')?.[1];
   if (!token) return null;
   const id = 'session:' + (await sha(token));
   const user = await env.KV.get(id);
@@ -353,13 +352,22 @@ async function enter(env, user, extra) {
 async function account(env, req, route) {
   const post = req.method === 'POST';
   if (post && !(req.headers.get('content-type') || '').startsWith('application/json')) return reply(415, { message: 'Pedido inválido.' });
-  const body = post ? await req.json().catch(() => ({})) : {};
+  const origin = req.headers.get('origin');
+  if (post && origin && origin !== new URL(req.url).origin) return reply(403, { message: 'Pedido recusado.' });
+  const text = post ? await req.text() : '';
+  if (text.length > 8000) return reply(413, { message: 'Pedido grande demais.' });
+  let body = {};
+  try { body = JSON.parse(text) || {}; } catch {}
 
   if (post && (route === '/api/conta/criar' || route === '/api/conta/entrar')) {
     const user = String(body.user || '').trim().toLowerCase();
     const key = String(body.key || '');
     if (!/^[a-z0-9_.-]{3,20}$/.test(user) || !/^[A-Za-z0-9_-]{43}$/.test(key)) return reply(400, { message: 'Usuário deve ter de 3 a 20 letras ou números, sem espaço.' });
-    const tries = 'fail:' + (req.headers.get('cf-connecting-ip') || '') + ':' + user;
+    const ip = req.headers.get('cf-connecting-ip') || '';
+    for (const [limiter, id] of [[env.LIMITE_IP, ip], [env.LIMITE_CONTA, user]])
+      if (limiter && !(await limiter.limit({ key: id })).success) return reply(429, { message: 'Muitas tentativas. Espere um minuto.' });
+    // um contador por endereço, para um atacante não esgotar as gravações trocando de nome
+    const tries = 'fail:' + ip;
     const fails = Number(await env.KV.get(tries)) || 0;
     if (fails >= 6) return reply(429, { message: 'Muitas tentativas. Espere 15 minutos.' });
     const saved = await env.KV.get('user:' + user, 'json');
@@ -383,13 +391,17 @@ async function account(env, req, route) {
     return reply(200, {}, cookie('', 0));
   }
   if (!s) return reply(401, { message: 'Entre na sua conta.' });
-  if (route === '/api/carteira' && !post) return reply(200, { user: s.user, items: (await env.KV.get('wallet:' + s.user, 'json')) || [] });
+  if (route === '/api/carteira' && !post) {
+    const saved = await env.KV.get('wallet:' + s.user, 'json');
+    // lista simples só existe em contas da primeira versão; o app a regrava cifrada ao abrir
+    return reply(200, { user: s.user, ...(Array.isArray(saved) ? { items: saved } : { box: saved }) });
+  }
   if (route === '/api/carteira') {
-    const items = (Array.isArray(body.items) ? body.items : []).slice(0, ASSETS.length)
-      .filter(i => ASSETS.includes(i?.asset) && i.qty > 0 && i.qty < 1e12)
-      .map(i => ({ asset: i.asset, qty: Number(i.qty), cost: i.cost > 0 && i.cost < 1e12 ? Number(i.cost) : 0 }));
-    await env.KV.put('wallet:' + s.user, JSON.stringify(items));
-    return reply(200, { user: s.user, items });
+    // a carteira chega já cifrada pelo aparelho: aqui não dá para ler os valores
+    const { iv, data } = body.box || {};
+    if (!/^[A-Za-z0-9_-]{16}$/.test(iv || '') || !/^[A-Za-z0-9_-]{20,6000}$/.test(data || '')) return reply(400, { message: 'Pedido inválido.' });
+    await env.KV.put('wallet:' + s.user, JSON.stringify({ iv, data }));
+    return reply(200, { user: s.user });
   }
   return reply(404, { message: 'Não encontrado.' });
 }
@@ -582,13 +594,14 @@ function connect(){
   s.onclose = () => { if (s === ws) setTimeout(() => { if (s === ws) connect(); }, 3000); };
 }
 function chart(){
-  const box = document.createElement('div'), w = document.createElement('div'), sc = document.createElement('script');
-  box.className = 'tradingview-widget-container'; box.style.height = '100%';
-  w.className = 'tradingview-widget-container__widget'; w.style.height = '100%';
-  sc.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
-  sc.async = true;
-  sc.textContent = JSON.stringify({autosize:true,symbol:coin==='USD'?'FX_IDC:USDBRL':'BINANCE:'+coin+'USDT',hide_side_toolbar:true,allow_symbol_change:false,interval:'60',theme:'dark',locale:'br',timezone:'America/Sao_Paulo'});
-  box.append(w,sc); $('chart').replaceChildren(box);
+  // iframe de outra origem: o código do TradingView não enxerga a página (nem senha, nem carteira)
+  const f = document.createElement('iframe');
+  const cfg = {autosize:true,symbol:coin==='USD'?'FX_IDC:USDBRL':'BINANCE:'+coin+'USDT',hide_side_toolbar:true,allow_symbol_change:false,interval:'60',theme:'dark',locale:'br',timezone:'America/Sao_Paulo',width:'100%',height:'100%'};
+  f.src = 'https://www.tradingview-widget.com/embed-widget/advanced-chart/?locale=br#' + encodeURIComponent(JSON.stringify(cfg));
+  f.title = 'Gráfico TradingView';
+  f.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups allow-popups-to-escape-sandbox');
+  f.style.cssText = 'border:0;width:100%;height:100%;display:block';
+  $('chart').replaceChildren(f);
 }
 function select(c){
   coin = c;
@@ -745,11 +758,41 @@ async function api(path, body){
   const r = await fetch(path, body === undefined ? undefined : {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
   return { status: r.status, ok: r.ok, data: await r.json() };
 }
+const toB64 = b => btoa(String.fromCharCode.apply(null, new Uint8Array(b))).split('+').join('-').split('/').join('_').split('=').join('');
+const fromB64 = t => Uint8Array.from(atob(t.split('-').join('+').split('_').join('/')), c => c.charCodeAt(0));
+// da senha saem duas chaves: uma entra na conta, a outra cifra a carteira e nunca sai do aparelho
 async function derive(user, password){
   const e = new TextEncoder();
   const base = await crypto.subtle.importKey('raw', e.encode(password), 'PBKDF2', false, ['deriveBits']);
-  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:e.encode('radar-cripto:' + user), iterations:600000}, base, 256);
-  return btoa(String.fromCharCode.apply(null, new Uint8Array(bits))).split('+').join('-').split('/').join('_').split('=').join('');
+  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:e.encode('radar-cripto:' + user), iterations:600000}, base, 512);
+  const secret = await crypto.subtle.importKey('raw', bits.slice(32), 'AES-GCM', false, ['encrypt','decrypt']);
+  return { auth: toB64(bits.slice(0,32)), secret };
+}
+// a chave fica guardada no aparelho em formato que não permite exportar
+function vault(mode, action){
+  return new Promise((done, fail) => {
+    const open = indexedDB.open('radar', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('k');
+    open.onerror = () => fail(open.error);
+    open.onsuccess = () => {
+      const tx = open.result.transaction('k', mode), req = action(tx.objectStore('k'));
+      tx.oncomplete = () => { done(req.result); open.result.close(); };
+      tx.onerror = () => fail(tx.error);
+    };
+  });
+}
+let secret = null;
+const keepKey = (user, key) => vault('readwrite', st => st.put({user, key}, 'chave')).catch(() => {});
+const readKey = () => vault('readonly', st => st.get('chave')).catch(() => null);
+const dropKey = () => vault('readwrite', st => st.delete('chave')).catch(() => {});
+async function seal(list){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({name:'AES-GCM', iv, additionalData:new TextEncoder().encode(walletUser)}, secret, new TextEncoder().encode(JSON.stringify(list)));
+  return { iv: toB64(iv), data: toB64(data) };
+}
+async function unseal(box){
+  const plainBytes = await crypto.subtle.decrypt({name:'AES-GCM', iv:fromB64(box.iv), additionalData:new TextEncoder().encode(walletUser)}, secret, fromB64(box.data));
+  return JSON.parse(new TextDecoder().decode(plainBytes));
 }
 function field(label, attrs){
   const l = el('label','f', label), i = el(attrs.options ? 'select' : 'input');
@@ -762,7 +805,7 @@ function loginView(){
   const c = card('Minha carteira', ['Cada pessoa tem sua conta e vê só os próprios valores. Guarde a senha: não há como recuperá-la.'], 'wide');
   const form = el('form');
   const [lu, user] = field('Usuário', {name:'username', autocomplete:'username', autocapitalize:'none', spellcheck:false});
-  const [lp, pass] = field('Senha (8 ou mais caracteres)', {type:'password', name:'password', autocomplete:'current-password'});
+  const [lp, pass] = field('Senha (10 ou mais caracteres)', {type:'password', name:'password', autocomplete:'current-password'});
   const msg = el('div','why');
   const enter = el('button','on','Entrar'), create = el('button','','Criar conta');
   create.type = 'button';
@@ -770,10 +813,12 @@ function loginView(){
   const go = async action => {
     const u = user.value.trim().toLowerCase();
     if (u.length < 3 || pass.value.length < 8) { msg.textContent = 'Informe um usuário (3 ou mais) e uma senha de 8 ou mais caracteres.'; return; }
+    if (action === 'criar' && (pass.value.length < 10 || /^[0-9]+$/.test(pass.value) || pass.value.toLowerCase().includes(u))) { msg.textContent = 'Para criar a conta, use 10 ou mais caracteres, não só números e sem o seu usuário. Três palavras soltas funcionam bem.'; return; }
     msg.textContent = 'Um instante...'; enter.disabled = create.disabled = true;
     try{
-      const r = await api('/api/conta/' + action, {user:u, key: await derive(u, pass.value)});
-      if (r.ok) await openWallet(); else msg.textContent = r.data.message;
+      const k = await derive(u, pass.value);
+      const r = await api('/api/conta/' + action, {user:u, key:k.auth});
+      if (r.ok) { secret = k.secret; await keepKey(u, k.secret); pass.value = ''; await openWallet(); } else msg.textContent = r.data.message;
     }catch(e){ msg.textContent = 'Não consegui conectar.'; }
     enter.disabled = create.disabled = false;
   };
@@ -807,10 +852,10 @@ function walletView(){
     if (q > 0) next.push({asset:asset.value, qty:q, cost:paid});
     save.disabled = true;
     try{
-      const r = await api('/api/carteira', {items:next});
+      const r = await api('/api/carteira', {box: await seal(next)});
       if (r.status === 401) return leave();
       if (!r.ok) throw 0;
-      wallet = r.data.items; msg.textContent = q > 0 ? 'Salvo.' : 'Removido.'; values();
+      wallet = next; msg.textContent = q > 0 ? 'Salvo.' : 'Removido.'; values();
     }catch(e){ msg.textContent = 'Não consegui salvar. Tente de novo.'; }
     save.disabled = false;
   };
@@ -856,13 +901,21 @@ function showWallet(node){
   walletBox = node;
   if (tab === 'carteira') $('list').replaceChildren(node);
 }
-function leave(){ wallet = null; showWallet(loginView()); }
+function leave(){ wallet = null; secret = null; dropKey(); showWallet(loginView()); }
 async function openWallet(){
   try{
     const r = await api('/api/carteira');
     if (r.status === 401) return leave();
     if (!r.ok) throw 0;
-    wallet = r.data.items; walletUser = r.data.user;
+    walletUser = r.data.user;
+    if (!secret) { const k = await readKey(); if (k && k.user === walletUser) secret = k.key; }
+    if (!secret) return leave();
+    if (r.data.items) {
+      wallet = r.data.items;
+      await api('/api/carteira', {box: await seal(wallet)});
+    } else {
+      try{ wallet = r.data.box ? await unseal(r.data.box) : []; }catch(e){ return leave(); }
+    }
     showWallet(walletView()); values(); quote();
   }catch(e){ walletBox = null; if (tab === 'carteira') $('list').replaceChildren(card('Carteira', ['Não consegui conectar. Toque na aba de novo.'], 'wide')); }
 }
@@ -999,6 +1052,26 @@ function asset(path) {
   return new Response(bytes, { headers: { 'content-type': 'image/png', 'cache-control': 'public, max-age=86400' } });
 }
 
+const SECURITY = {
+  'strict-transport-security': 'max-age=31536000',
+  'x-content-type-options': 'nosniff',
+  'x-frame-options': 'DENY',
+  'referrer-policy': 'strict-origin-when-cross-origin',
+  'permissions-policy': 'camera=(), microphone=(), geolocation=()',
+};
+
+// A política só libera o script da própria página (pelo hash) e os endereços que o app usa.
+async function page() {
+  const script = HTML.slice(HTML.indexOf('<script>') + 8, HTML.lastIndexOf('</script>'));
+  const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(script)))));
+  const csp = [
+    "default-src 'none'", "script-src 'sha256-" + hash + "'", "style-src 'unsafe-inline'", "img-src 'self' data:",
+    "connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision https://economia.awesomeapi.com.br https://api.alternative.me",
+    'frame-src https://www.tradingview-widget.com', "manifest-src 'self'", "worker-src 'self'", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
+  ].join('; ');
+  return new Response(HTML, { headers: { ...SECURITY, 'content-security-policy': csp, 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-cache' } });
+}
+
 export default {
   async fetch(req, env, ctx) {
     const file = asset(new URL(req.url).pathname);
@@ -1029,7 +1102,7 @@ export default {
     if (new URL(req.url).pathname === '/api/forecast') {
       return Response.json((await env.KV.get('hist', 'json')) || { events: [], forecasts: [] });
     }
-    return new Response(HTML, { headers: { 'content-type': 'text/html;charset=utf-8' } });
+    return page();
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil(update(env));

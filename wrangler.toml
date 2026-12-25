@@ -11,3 +11,14 @@ id = "78378523497e472889b20fba9dea7a35"
 
 [triggers]
 crons = ["*/30 * * * *"]
+
+# freio de tentativas de login
+[[ratelimits]]
+name = "LIMITE_IP"
+namespace_id = "7301"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "LIMITE_CONTA"
+namespace_id = "7302"
+simple = { limit = 8, period = 60 }
