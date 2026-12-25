@@ -593,7 +593,9 @@ header{flex-wrap:wrap}
 .wop .wline{border:0;margin:0}
 #more{display:block;margin:12px auto}
 #top{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:6;width:46px;height:46px;padding:0;background:#f7931a;color:#111;font-size:20px;box-shadow:0 4px 14px #0008}
-body.mywallet :is(#coins,#prices,#fng,#chartbox,#tabs,#q,#status){display:none!important}
+#logout{display:none}
+body.mywallet.logged #logout{display:inline-block}
+body.mywallet :is(#bell,#bellmsg,#coins,#prices,#fng,#chartbox,#tabs,#q,#status){display:none!important}
 [hidden]{display:none!important}
 @media (min-width:700px){
   body{padding-left:20px;padding-right:20px;font-size:16px}
@@ -605,7 +607,7 @@ body.mywallet :is(#coins,#prices,#fng,#chartbox,#tabs,#q,#status){display:none!i
 @media (hover:hover){button:not(.on):hover,a.n:hover{background:#202633}}
 @media (prefers-reduced-motion:reduce){button:active{transform:none}}
 </style></head><body>
-<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="wallet">Minha carteira</button></span></header>
+<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="logout">Sair da conta</button><button id="wallet">Minha carteira</button></span></header>
 <div id="bellmsg" hidden style="margin:0 0 8px;font-size:14px;opacity:.85"></div>
 <nav id="coins" class="row stick"></nav>
 <div class="prices" id="prices">
@@ -918,9 +920,7 @@ function walletView(){
   const totals = el('div'); totals.id = 'wtotal';
   const rows = el('div'); rows.id = 'wrows';
   const add = el('button','on','Cadastrar valores');
-  const out = el('button','','Sair da conta');
-  out.onclick = async () => { try{ await api('/api/conta/sair', {}); }catch(e){} leave(); };
-  const actions = el('div','row'); actions.append(add, out);
+  const actions = el('div','row'); actions.append(add);
   home.append(el('b','','Carteira de ' + walletUser), totals, actions, rows,
     el('small','why','Valores aproximados pela Binance: no Mercado Pago o preço muda um pouco.'));
 
@@ -1060,6 +1060,8 @@ async function quote(){
 }
 function showWallet(node){
   walletBox = node;
+  // o botão de sair só existe no topo quando há alguém conectado
+  document.body.classList.toggle('logged', !!node.querySelector('#wtotal'));
   if (tab === 'carteira') $('list').replaceChildren(node);
 }
 function leave(){ wallet = null; secret = null; dropKey(); showWallet(loginView()); }
@@ -1159,6 +1161,7 @@ function big(on){
 $('full').onclick = () => big(!$('chartbox').classList.contains('big'));
 $('refresh').onclick = () => { load(); dollar(); };
 // a carteira fica no topo; o login e a criação de conta aparecem dentro dela
+$('logout').onclick = async () => { try{ await api('/api/conta/sair', {}); }catch(e){} leave(); };
 $('wallet').onclick = () => {
   tab = tab === 'carteira' ? 'todas' : 'carteira'; limit = 20; render();
   window.scrollTo(0, 0);
