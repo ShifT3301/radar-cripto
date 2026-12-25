@@ -328,6 +328,72 @@ self.addEventListener('notificationclick', function (e) {
   e.waitUntil(self.clients.openWindow(e.notification.data || '/'));
 });`;
 
+// ---- Contas e carteira ----
+// A senha não sai do aparelho: o navegador deriva uma chave (PBKDF2) e aqui só fica o hash dela com sal.
+const ASSETS = ['BTC', 'ETH', 'SOL', 'BNB', 'XRP', 'ADA', 'DOGE', 'USD'];
+const sha = async t => b64(await crypto.subtle.digest('SHA-256', enc.encode(t)));
+const random = n => b64(crypto.getRandomValues(new Uint8Array(n)));
+const cookie = (value, age) => 'sessao=' + value + '; Path=/; Max-Age=' + age + '; HttpOnly; Secure; SameSite=Strict';
+const reply = (status, body, set) => Response.json(body, { status, headers: { 'cache-control': 'no-store', ...(set ? { 'set-cookie': set } : {}) } });
+
+async function session(env, req) {
+  const token = /(?:^|; )sessao=([A-Za-z0-9_-]{20,})/.exec(req.headers.get('cookie') || '')?.[1];
+  if (!token) return null;
+  const id = 'session:' + (await sha(token));
+  const user = await env.KV.get(id);
+  return user && { user, id };
+}
+
+async function enter(env, user, extra) {
+  const token = random(32);
+  await env.KV.put('session:' + (await sha(token)), user, { expirationTtl: 30 * 86400 });
+  return reply(200, { user, ...extra }, cookie(token, 30 * 86400));
+}
+
+async function account(env, req, route) {
+  const post = req.method === 'POST';
+  if (post && !(req.headers.get('content-type') || '').startsWith('application/json')) return reply(415, { message: 'Pedido inválido.' });
+  const body = post ? await req.json().catch(() => ({})) : {};
+
+  if (post && (route === '/api/conta/criar' || route === '/api/conta/entrar')) {
+    const user = String(body.user || '').trim().toLowerCase();
+    const key = String(body.key || '');
+    if (!/^[a-z0-9_.-]{3,20}$/.test(user) || !/^[A-Za-z0-9_-]{43}$/.test(key)) return reply(400, { message: 'Usuário deve ter de 3 a 20 letras ou números, sem espaço.' });
+    const tries = 'fail:' + (req.headers.get('cf-connecting-ip') || '') + ':' + user;
+    const fails = Number(await env.KV.get(tries)) || 0;
+    if (fails >= 6) return reply(429, { message: 'Muitas tentativas. Espere 15 minutos.' });
+    const saved = await env.KV.get('user:' + user, 'json');
+    if (route === '/api/conta/criar') {
+      if (saved) return reply(409, { message: 'Esse nome de usuário já existe.' });
+      if ((await env.KV.list({ prefix: 'user:' })).keys.length >= 20) return reply(429, { message: 'Limite de 20 contas atingido.' });
+      const salt = random(16);
+      await env.KV.put('user:' + user, JSON.stringify({ salt, hash: await sha(salt + key) }));
+      return enter(env, user);
+    }
+    if (!saved || (await sha(saved.salt + key)) !== saved.hash) {
+      await env.KV.put(tries, String(fails + 1), { expirationTtl: 900 });
+      return reply(401, { message: 'Usuário ou senha incorretos.' });
+    }
+    return enter(env, user);
+  }
+
+  const s = await session(env, req);
+  if (post && route === '/api/conta/sair') {
+    if (s) await env.KV.delete(s.id);
+    return reply(200, {}, cookie('', 0));
+  }
+  if (!s) return reply(401, { message: 'Entre na sua conta.' });
+  if (route === '/api/carteira' && !post) return reply(200, { user: s.user, items: (await env.KV.get('wallet:' + s.user, 'json')) || [] });
+  if (route === '/api/carteira') {
+    const items = (Array.isArray(body.items) ? body.items : []).slice(0, ASSETS.length)
+      .filter(i => ASSETS.includes(i?.asset) && i.qty > 0 && i.qty < 1e12)
+      .map(i => ({ asset: i.asset, qty: Number(i.qty), cost: i.cost > 0 && i.cost < 1e12 ? Number(i.cost) : 0 }));
+    await env.KV.put('wallet:' + s.user, JSON.stringify(items));
+    return reply(200, { user: s.user, items });
+  }
+  return reply(404, { message: 'Não encontrado.' });
+}
+
 async function alerts(env, data, summary) {
   const zap = env.WHATSAPP_PHONE && env.CALLMEBOT_KEY;
   if (!zap && !(await subscribers(env)).length) return;
@@ -460,6 +526,10 @@ a.n:active{background:#202633}
 .bar{height:8px;border-radius:4px;background:#ff6b6b;overflow:hidden;margin:6px 0 10px}
 .bar i{display:block;height:100%;background:#3fcf8e}
 .wide{grid-column:1/-1}
+.f{display:block;margin-top:10px;font-size:14px;color:#8b93a1}
+.f input,.f select{display:block;width:100%;margin-top:4px;background:#0e1117;color:#e6e8eb;border:1px solid #262c38;border-radius:10px;padding:10px 12px;font:16px system-ui,sans-serif}
+.wsum{font-size:26px;font-weight:600}
+.wline{border-top:1px solid #262c38;padding:8px 0;margin-top:8px}
 #more{display:block;margin:12px auto}
 #top{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:6;width:46px;height:46px;padding:0;background:#f7931a;color:#111;font-size:20px;box-shadow:0 4px 14px #0008}
 [hidden]{display:none!important}
@@ -557,7 +627,7 @@ async function dollar(){
 }
 select(coin); dollar(); setInterval(dollar, 60000);
 
-const TABS = {todas:'Todas',importantes:'★ Importantes',projecao:'Projeção IA',cripto:'Cripto',economia:'Economia',seguranca:'Segurança'};
+const TABS = {todas:'Todas',importantes:'★ Importantes',projecao:'Projeção IA',carteira:'Minha carteira',cripto:'Cripto',economia:'Economia',seguranca:'Segurança'};
 let tab = 'todas', items = [], hist = { events: [], forecasts: [] }, limit = 20, loadedAt = 0, summary = {}, candles = [];
 const plain = t => t.normalize('NFD').replace(/[^ -~]/g,'').toLowerCase();
 function important(){
@@ -662,6 +732,141 @@ function report(){
     : ['O histórico começa a aparecer depois de 24h.']));
   $('list').replaceChildren(...out);
 }
+// ---- minha carteira ----
+let wallet = null, walletBox = null, quotes = {}, walletUser = '';
+const brl = v => money(v, 'BRL');
+function number(t){
+  t = String(t).trim().split(' ').join('').replace('R$','');
+  if (t.includes(',')) t = t.split('.').join('').replace(',', '.');
+  else if (/^[1-9][0-9]{0,2}([.][0-9]{3})+$/.test(t)) t = t.split('.').join('');
+  return t ? Number(t) : 0;
+}
+async function api(path, body){
+  const r = await fetch(path, body === undefined ? undefined : {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
+  return { status: r.status, ok: r.ok, data: await r.json() };
+}
+async function derive(user, password){
+  const e = new TextEncoder();
+  const base = await crypto.subtle.importKey('raw', e.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits({name:'PBKDF2', hash:'SHA-256', salt:e.encode('radar-cripto:' + user), iterations:600000}, base, 256);
+  return btoa(String.fromCharCode.apply(null, new Uint8Array(bits))).split('+').join('-').split('/').join('_').split('=').join('');
+}
+function field(label, attrs){
+  const l = el('label','f', label), i = el(attrs.options ? 'select' : 'input');
+  if (attrs.options) for (const [v,t] of attrs.options) { const o = el('option','',t); o.value = v; i.append(o); }
+  else Object.assign(i, attrs);
+  l.append(i);
+  return [l, i];
+}
+function loginView(){
+  const c = card('Minha carteira', ['Cada pessoa tem sua conta e vê só os próprios valores. Guarde a senha: não há como recuperá-la.'], 'wide');
+  const form = el('form');
+  const [lu, user] = field('Usuário', {name:'username', autocomplete:'username', autocapitalize:'none', spellcheck:false});
+  const [lp, pass] = field('Senha (8 ou mais caracteres)', {type:'password', name:'password', autocomplete:'current-password'});
+  const msg = el('div','why');
+  const enter = el('button','on','Entrar'), create = el('button','','Criar conta');
+  create.type = 'button';
+  const row = el('div','row'); row.append(enter, create);
+  const go = async action => {
+    const u = user.value.trim().toLowerCase();
+    if (u.length < 3 || pass.value.length < 8) { msg.textContent = 'Informe um usuário (3 ou mais) e uma senha de 8 ou mais caracteres.'; return; }
+    msg.textContent = 'Um instante...'; enter.disabled = create.disabled = true;
+    try{
+      const r = await api('/api/conta/' + action, {user:u, key: await derive(u, pass.value)});
+      if (r.ok) await openWallet(); else msg.textContent = r.data.message;
+    }catch(e){ msg.textContent = 'Não consegui conectar.'; }
+    enter.disabled = create.disabled = false;
+  };
+  form.onsubmit = e => { e.preventDefault(); go('entrar'); };
+  create.onclick = () => go('criar');
+  form.append(lu, lp, row, msg);
+  c.append(form);
+  return c;
+}
+function walletView(){
+  const c = el('div','n wide');
+  c.append(el('b','','Carteira de ' + walletUser));
+  const totals = el('div'); totals.id = 'wtotal';
+  const rows = el('div'); rows.id = 'wrows';
+  const form = el('form');
+  const [la, asset] = field('Moeda', {options: Object.entries(COINS)});
+  const [lq, qty] = field('Quantidade que você tem', {inputMode:'decimal', placeholder:'ex.: 0,0025'});
+  const [lc, cost] = field('Quanto pagou no total, em R$ (opcional)', {inputMode:'decimal', placeholder:'ex.: 500,00'});
+  const save = el('button','on','Salvar'), msg = el('div','why');
+  const fill = () => {
+    const i = wallet.find(w => w.asset === asset.value);
+    qty.value = i ? String(i.qty).replace('.', ',') : '';
+    cost.value = i && i.cost ? String(i.cost).replace('.', ',') : '';
+  };
+  asset.onchange = fill; fill();
+  form.onsubmit = async e => {
+    e.preventDefault();
+    const q = number(qty.value), paid = number(cost.value);
+    if (!(q >= 0) || !(paid >= 0)) { msg.textContent = 'Use só números, por exemplo 0,0025.'; return; }
+    const next = wallet.filter(w => w.asset !== asset.value);
+    if (q > 0) next.push({asset:asset.value, qty:q, cost:paid});
+    save.disabled = true;
+    try{
+      const r = await api('/api/carteira', {items:next});
+      if (r.status === 401) return leave();
+      if (!r.ok) throw 0;
+      wallet = r.data.items; msg.textContent = q > 0 ? 'Salvo.' : 'Removido.'; values();
+    }catch(e){ msg.textContent = 'Não consegui salvar. Tente de novo.'; }
+    save.disabled = false;
+  };
+  const out = el('button','','Sair da conta');
+  out.type = 'button';
+  out.onclick = async () => { try{ await api('/api/conta/sair', {}); }catch(e){} leave(); };
+  const row = el('div','row'); row.append(save, out);
+  form.append(la, lq, lc, row, msg, el('small','why','Para remover uma moeda, deixe a quantidade vazia e salve. Valores aproximados pela Binance: no Mercado Pago o preço muda um pouco.'));
+  c.append(totals, rows, el('div','why','Adicionar ou alterar'), form);
+  return c;
+}
+const gain = (now, paid) => (now >= paid ? '+' : '-') + brl(Math.abs(now - paid)) + ' (' + (now >= paid ? '+' : '-') + Math.abs((now/paid - 1)*100).toFixed(1).replace('.', ',') + '%)';
+function values(){
+  const totals = walletBox && walletBox.querySelector('#wtotal');
+  if (!totals || !wallet) return;
+  let sum = 0, paid = 0, withCost = 0, missing = false;
+  const lines = wallet.map(w => {
+    const price = quotes[w.asset];
+    const line = el('div','wline');
+    line.append(el('div','', COINS[w.asset] + ' · ' + w.qty.toLocaleString('pt-BR',{maximumFractionDigits:8})));
+    if (!price) { missing = true; line.append(el('small','','preço indisponível agora')); return line; }
+    const v = w.qty * price; sum += v;
+    line.append(el('div','', brl(v)));
+    if (w.cost) { paid += w.cost; withCost += v; line.append(el('small', v >= w.cost ? 'up' : 'down', gain(v, w.cost))); }
+    return line;
+  });
+  walletBox.querySelector('#wrows').replaceChildren(...lines);
+  const head = [el('div','wsum', !wallet.length ? 'Nada lançado ainda' : missing && !sum ? 'Buscando preços...' : brl(sum))];
+  if (paid && !missing) head.push(el('div', withCost >= paid ? 'up' : 'down', gain(withCost, paid) + ' sobre o que você pagou'));
+  totals.replaceChildren(...head);
+}
+async function quote(){
+  if (tab !== 'carteira' || !wallet || document.hidden) return;
+  try{
+    const symbols = Object.keys(COINS).filter(k => k !== 'USD').map(k => k + 'USDT').concat('USDTBRL');
+    const list = await (await fetch('https://data-api.binance.vision/api/v3/ticker/price?symbols=' + encodeURIComponent(JSON.stringify(symbols)))).json();
+    const p = {}; for (const t of list) p[t.symbol] = Number(t.price);
+    for (const k in COINS) quotes[k] = k === 'USD' ? p.USDTBRL : p[k + 'USDT'] * p.USDTBRL;
+    values();
+  }catch(e){}
+}
+function showWallet(node){
+  walletBox = node;
+  if (tab === 'carteira') $('list').replaceChildren(node);
+}
+function leave(){ wallet = null; showWallet(loginView()); }
+async function openWallet(){
+  try{
+    const r = await api('/api/carteira');
+    if (r.status === 401) return leave();
+    if (!r.ok) throw 0;
+    wallet = r.data.items; walletUser = r.data.user;
+    showWallet(walletView()); values(); quote();
+  }catch(e){ walletBox = null; if (tab === 'carteira') $('list').replaceChildren(card('Carteira', ['Não consegui conectar. Toque na aba de novo.'], 'wide')); }
+}
+setInterval(quote, 10000);
 function render(){
   const n = important().length, keep = $('tabs').scrollLeft;
   $('tabs').replaceChildren(...Object.entries(TABS).map(([k,v])=>{
@@ -674,7 +879,15 @@ function render(){
     return b;
   }));
   $('tabs').scrollLeft = keep;
-  $('q').hidden = tab === 'projecao';
+  $('q').hidden = tab === 'projecao' || tab === 'carteira';
+  if (tab === 'carteira') {
+    $('more').hidden = true;
+    // não redesenha se o formulário já está na tela, para não fechar o teclado
+    if (walletBox && walletBox.parentNode === $('list')) return;
+    if (walletBox) { $('list').replaceChildren(walletBox); return quote(); }
+    $('list').replaceChildren(card('Carteira', ['Carregando...'], 'wide'));
+    return openWallet();
+  }
   if (tab === 'projecao') { $('more').hidden = true; if (!candles.length) prices(); return report(); }
   const list = shown();
   $('more').hidden = list.length <= limit;
@@ -809,6 +1022,7 @@ export default {
       const [status, message] = await subscribe(env, req, route.endsWith('/desligar'));
       return Response.json({ message }, { status });
     }
+    if (route === '/api/carteira' || route.startsWith('/api/conta/')) return account(env, req, route);
     if (new URL(req.url).pathname === '/api/teste-whatsapp') {
       return new Response(await testWhatsapp(env), { headers: { 'content-type': 'text/plain;charset=utf-8' } });
     }
