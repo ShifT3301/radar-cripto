@@ -110,6 +110,8 @@ export const INVEST_HTML = `<!doctype html>
 html{-webkit-text-size-adjust:100%}
 body{margin:0 auto;max-width:900px;padding:max(12px,env(safe-area-inset-top)) 12px calc(32px + env(safe-area-inset-bottom));background:#0e1117;color:#e6e8eb;font:15px/1.45 system-ui,sans-serif}
 h1{font-size:19px;margin:0}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.back{flex:none;display:flex;align-items:center;min-height:44px;padding:8px 12px;background:#171b23;border:1px solid #2a3040;border-radius:10px;color:inherit;text-decoration:none;font-size:14px}
 h2{font-size:14px;margin:18px 0 8px;text-transform:uppercase;color:#8b93a1;letter-spacing:.04em}
 small,.muted{color:#8b93a1;font-size:13px}
 button,input,select{background:#171b23;color:inherit;border:1px solid #2a3040;border-radius:10px;min-height:44px;padding:8px 12px;font:inherit;font-size:16px;min-width:0}
@@ -144,7 +146,7 @@ td:first-child,th:first-child{text-align:left}
 .scroll{overflow-x:auto}
 [hidden]{display:none!important}
 </style></head><body>
-<h1>Radar Invest <small>versão de teste</small></h1>
+<header><h1>Radar Invest <small>versão de teste</small></h1><a class="back" href="/">Voltar ao cripto</a></header>
 <div class="tabs"><button id="tsim" class="on">Simulador</button><button id="tind">Indicadores</button><button id="ttes">Tesouro</button><button id="trf">Renda fixa</button><button id="tmeta">Metas</button><button id="tcat">Catálogo</button></div>
 
 <section id="sim">
