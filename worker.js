@@ -1,3 +1,4 @@
+import { invest, INVEST_HTML } from './invest.js';
 // Radar Cripto: preço em tempo real, gráfico e notícias com destaque por IA
 const FEEDS = [
   ['cripto', 'CoinDesk', 'https://www.coindesk.com/arc/outboundfeeds/rss/'],
@@ -596,7 +597,7 @@ header{flex-wrap:wrap}
 @media (hover:hover){button:not(.on):hover,a.n:hover{background:#202633}}
 @media (prefers-reduced-motion:reduce){button:active{transform:none}}
 </style></head><body>
-<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="login" class="on">👤 Entrar</button></span></header>
+<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="login" class="on">Entrar</button></span></header>
 <div id="bellmsg" hidden style="margin:0 0 8px;font-size:14px;opacity:.85"></div>
 <nav id="coins" class="row stick"></nav>
 <div class="prices" id="prices">
@@ -844,7 +845,7 @@ function field(label, attrs){
   return [l, i];
 }
 function loginView(){
-  $('login').textContent = '👤 Entrar';
+  $('login').textContent = 'Entrar';
   const c = card('Minha carteira', ['Cada pessoa tem sua conta e vê só os próprios valores. Guarde a senha: não há como recuperá-la.'], 'wide');
   const form = el('form');
   const [lu, user] = field('Usuário', {name:'username', autocomplete:'username', autocapitalize:'none', spellcheck:false});
@@ -872,7 +873,7 @@ function loginView(){
   return c;
 }
 function walletView(){
-  $('login').textContent = '👤 ' + walletUser;
+  $('login').textContent = '' + walletUser;
   const c = el('div','n wide');
   c.append(el('b','','Carteira de ' + walletUser));
   const totals = el('div'); totals.id = 'wtotal';
@@ -1042,7 +1043,7 @@ $('login').onclick = () => {
   tab = 'carteira'; render();
   window.scrollTo(0, $('list').offsetTop - $('tabs').offsetHeight - 4);
 };
-readKey().then(k => { if (k) $('login').textContent = '👤 ' + k.user; });
+readKey().then(k => { if (k) $('login').textContent = '' + k.user; });
 $('more').onclick = () => { limit += 20; render(); };
 $('q').oninput = () => { limit = 20; render(); };
 $('top').onclick = () => window.scrollTo({top:0, behavior:'smooth'});
@@ -1115,15 +1116,15 @@ const SECURITY = {
 };
 
 // A política só libera o script da própria página (pelo hash) e os endereços que o app usa.
-async function page() {
-  const script = HTML.slice(HTML.indexOf('<script>') + 8, HTML.lastIndexOf('</script>'));
+async function page(html = HTML, extra = {}) {
+  const script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
   const hash = btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(script)))));
   const csp = [
     "default-src 'none'", "script-src 'sha256-" + hash + "'", "style-src 'unsafe-inline'", "img-src 'self' data:",
     "connect-src 'self' https://data-api.binance.vision wss://data-stream.binance.vision https://economia.awesomeapi.com.br https://api.alternative.me",
     'frame-src https://www.tradingview-widget.com', "manifest-src 'self'", "worker-src 'self'", "form-action 'self'", "base-uri 'none'", "frame-ancestors 'none'",
   ].join('; ');
-  return new Response(HTML, { headers: { ...SECURITY, 'content-security-policy': csp, 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-cache' } });
+  return new Response(html, { headers: { ...SECURITY, ...extra, 'content-security-policy': csp, 'content-type': 'text/html;charset=utf-8', 'cache-control': 'no-cache' } });
 }
 
 export default {
@@ -1143,6 +1144,9 @@ export default {
       return Response.json((await env.KV.get('daily', 'json')) || {});
     }
     const route = new URL(req.url).pathname;
+    // Radar Invest em teste: só por link, sem botão no app
+    if (route === '/teste-invest') return page(INVEST_HTML, { 'x-robots-tag': 'noindex, nofollow' });
+    if (route.startsWith('/api/teste-invest/')) return invest(req, route);
     if (route === '/sw.js') return new Response(SW, { headers: { 'content-type': 'text/javascript', 'cache-control': 'no-cache' } });
     if (route === '/api/push/chave') return Response.json({ key: (await vapid(env)).pub });
     if (req.method === 'POST' && (route === '/api/push/ligar' || route === '/api/push/desligar')) {
