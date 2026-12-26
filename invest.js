@@ -1,4 +1,4 @@
-// Radar Invest (TESTE): só abre pelo endereço /teste-invest. Nenhum botão do app aponta para cá.
+// Radar Invest: abre pelo botão do app (/invest). O endereço antigo /teste-invest continua valendo.
 // Atenção: o HTML está num template literal, então o script da página não usa crase, cifrão-chave nem barra invertida.
 
 import { CATALOG } from './catalog.js';
@@ -104,7 +104,7 @@ export const INVEST_HTML = `<!doctype html>
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <meta name="theme-color" content="#0e1117">
-<title>Radar Invest (teste)</title>
+<title>Radar Invest</title>
 <style>
 *{box-sizing:border-box}
 html{-webkit-text-size-adjust:100%}
@@ -146,7 +146,7 @@ td:first-child,th:first-child{text-align:left}
 .scroll{overflow-x:auto}
 [hidden]{display:none!important}
 </style></head><body>
-<header><h1>Radar Invest <small>versão de teste</small></h1><a class="back" href="/">Voltar ao cripto</a></header>
+<header><h1>Radar Invest</h1><a class="back" href="/">Voltar ao cripto</a></header>
 <div class="tabs"><button id="tsim" class="on">Simulador</button><button id="tind">Indicadores</button><button id="ttes">Tesouro</button><button id="trf">Renda fixa</button><button id="tmeta">Metas</button><button id="tcat">Catálogo</button></div>
 
 <section id="sim">
@@ -215,7 +215,7 @@ td:first-child,th:first-child{text-align:left}
 <div id="rcat"></div>
 </section>
 
-<p class="muted">Teste para estudo, não é recomendação de investimento. Fontes: Yahoo Finance (preços e balanços, fonte não oficial), Banco Central (CDI e IPCA) e Tesouro Direto (taxas). Os dados podem ter atraso ou erro.</p>
+<p class="muted">Para estudo, não é recomendação de investimento. Fontes: Yahoo Finance (preços e balanços, fonte não oficial), Banco Central (CDI e IPCA) e Tesouro Direto (taxas). Os dados podem ter atraso ou erro.</p>
 
 <script>
 var id = function (x) { return document.getElementById(x); };
@@ -448,7 +448,7 @@ function runSim() {
     lines(out, months, series);
     group(out, 'Com os mesmos aportes, teria virado', series.slice(1, -1).map(function (s) { return [s.name, money(s.values[s.values.length - 1])]; }));
     if (!base.cdi || !base.ipca) out.appendChild(el('p', 'O Banco Central não respondeu agora, então CDI ou IPCA ficou de fora. Toque em Simular de novo.', 'muted'));
-    out.appendChild(el('p', 'Simplificações do teste: compras no fechamento de cada mês, cotas fracionadas, dividendo contado no mês da data ex, sem taxas nem impostos. Desdobramentos já vêm ajustados nos preços.', 'muted'));
+    out.appendChild(el('p', 'Simplificações: compras no fechamento de cada mês, cotas fracionadas, dividendo contado no mês da data ex, sem taxas nem impostos. Desdobramentos já vêm ajustados nos preços.', 'muted'));
   }).catch(function (e) { out.textContent = e.message; });
 }
 
@@ -486,7 +486,7 @@ function runInd() {
     var profits = years.map(function (y) { return c.years[y].NetIncome; });
     var allProfit = profits.every(function (v) { return v > 0; });
     var lev = div(debt, ebitda);
-    group(out, 'Sinais de atenção (critério deste teste)', [
+    group(out, 'Sinais de atenção (critério deste app)', [
       ['Lucro nos últimos ' + years.length + ' anos', profits.every(ok) ? (allProfit ? 'Todos positivos' : 'Teve prejuízo') : '—', 'Olha o lucro líquido de cada ano disponível.', profits.every(ok) ? (allProfit ? 'good' : 'bad') : ''],
       !d.bank && ['Dívida líquida / EBITDA', times(lev), 'Verde quando é até 3. Não vale para bancos.', ok(lev) ? (lev <= 3 ? 'good' : 'bad') : '']
     ]);
@@ -677,15 +677,15 @@ function runTes() {
     ['Você colocou', money(invested), 'Valor inicial mais os aportes.'],
     ['Bruto', money(gross), 'Antes de imposto e taxa.'],
     ['Imposto de renda', money(ir), 'Tabela regressiva: 22,5% até 180 dias, 20% até 1 ano, 17,5% até 2 anos, 15% depois. Só sobre o ganho, aporte por aporte.'],
-    ['Custódia B3', own ? 'regra própria' : money(custody), own ? 'Renda+ e Educa+ têm cobrança diferenciada, que este teste não calcula.' : '0,20% ao ano. No Tesouro Selic, só sobre o que passar de R$ 10.000.'],
+    ['Custódia B3', own ? 'regra própria' : money(custody), own ? 'Renda+ e Educa+ têm cobrança diferenciada, que este simulador não calcula.' : '0,20% ao ano. No Tesouro Selic, só sobre o que passar de R$ 10.000.'],
     ['Em dinheiro de hoje', money(net / Math.pow(1 + ipca, n / 12)), 'O líquido descontada a inflação que você informou: quanto isso compraria hoje.']
   ]);
   out.appendChild(el('h2', 'Evolução (bruto)'));
   lines(out, monthList(n), [{ name: 'Título', color: COLORS[0], values: total }, { name: 'Investido', color: COLORS[4], values: put }]);
   var notes = ['Simulação com a taxa de hoje também nos aportes futuros, e Selic e IPCA constantes.'];
   if (!isSelic) notes.push('Se vender antes do vencimento, o Tesouro recompra pelo preço do dia: este título pode dar mais ou menos que o calculado, inclusive prejuízo.');
-  if (b[4] === 'S') notes.push('Este paga juros a cada seis meses. O teste considera tudo reinvestido na mesma taxa, o que na prática não é automático.');
-  if (own) notes.push('Este devolve em parcelas mensais depois da data de conversão. O teste mostra só o valor acumulado, como se fosse resgatado de uma vez.');
+  if (b[4] === 'S') notes.push('Este paga juros a cada seis meses. A conta considera tudo reinvestido na mesma taxa, o que na prática não é automático.');
+  if (own) notes.push('Este devolve em parcelas mensais depois da data de conversão. A conta mostra só o valor acumulado, como se fosse resgatado de uma vez.');
   notes.forEach(function (t) { out.appendChild(el('p', t, 'muted')); });
 }
 

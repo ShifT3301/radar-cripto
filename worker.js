@@ -582,7 +582,8 @@ a.n:active{background:#202633}
 .bar i{display:block;height:100%;background:#3fcf8e}
 .wide{grid-column:1/-1}
 header{flex-wrap:wrap}
-.actions{display:flex;gap:6px;margin-left:auto}
+.actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin-left:auto}
+.actions>*{white-space:nowrap}
 .actions button{padding:8px 12px;font-size:14px}
 .f{display:block;margin-top:10px;font-size:14px;color:#8b93a1}
 .f input,.f select{display:block;width:100%;margin-top:4px;background:#0e1117;color:#e6e8eb;border:1px solid #262c38;border-radius:10px;padding:10px 12px;font:16px system-ui,sans-serif}
@@ -597,6 +598,8 @@ header{flex-wrap:wrap}
 .wop .wline{border:0;margin:0}
 #more{display:block;margin:12px auto}
 #top{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom));z-index:6;width:46px;height:46px;padding:0;background:#f7931a;color:#111;font-size:20px;box-shadow:0 4px 14px #0008}
+#invest{display:inline-flex;align-items:center;color:inherit;text-decoration:none;border:1px solid #f7931a;border-radius:999px;padding:8px 14px;min-height:40px;font-size:14px}
+body.mywallet #invest{display:none}
 #logout{display:none}
 body.mywallet.logged #logout{display:inline-block}
 body.mywallet :is(#bell,#bellmsg,#coins,#prices,#fng,#chartbox,#tabs,#rel,#q,#status){display:none!important}
@@ -611,7 +614,7 @@ body.mywallet :is(#bell,#bellmsg,#coins,#prices,#fng,#chartbox,#tabs,#rel,#q,#st
 @media (hover:hover){button:not(.on):hover,a.n:hover{background:#202633}}
 @media (prefers-reduced-motion:reduce){button:active{transform:none}}
 </style></head><body>
-<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><button id="logout">Sair da conta</button><button id="wallet">Minha carteira</button></span></header>
+<header><h1>Radar Cripto</h1><span class="actions"><button id="bell">🔔 Avisos</button><button id="refresh">↻ Atualizar</button><a id="invest" href="/invest">Radar Invest</a><button id="logout">Sair da conta</button><button id="wallet">Minha carteira</button></span></header>
 <div id="bellmsg" hidden style="margin:0 0 8px;font-size:14px;opacity:.85"></div>
 <nav id="coins" class="row stick"></nav>
 <div class="prices" id="prices">
@@ -1287,7 +1290,7 @@ export default {
     }
     const route = new URL(req.url).pathname;
     // Radar Invest em teste: só por link, sem botão no app
-    if (route === '/teste-invest') return page(INVEST_HTML, { 'x-robots-tag': 'noindex, nofollow' }, ' https://api.bcb.gov.br');
+    if (route === '/invest' || route === '/teste-invest') return page(INVEST_HTML, { 'x-robots-tag': 'noindex, nofollow' }, ' https://api.bcb.gov.br');
     if (route.startsWith('/api/teste-invest/')) return invest(req, route);
     if (route === '/sw.js') return new Response(SW, { headers: { 'content-type': 'text/javascript', 'cache-control': 'no-cache' } });
     if (route === '/api/push/chave') return Response.json({ key: (await vapid(env)).pub });
